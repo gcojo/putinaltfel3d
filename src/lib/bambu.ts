@@ -43,8 +43,11 @@ export interface BambuReply {
   mesaj?: string;
 }
 
+/** Numele funcției din Supabase → Edge Functions (Supabase i-a dat automat „swift-responder”). */
+export const BAMBU_FUNCTION = 'swift-responder';
+
 export async function callBambu(action: 'live' | 'cont' | 'login' | 'logout', extra: Record<string, unknown> = {}): Promise<BambuReply> {
-  const { data, error } = await supabase.functions.invoke('bambu', { body: { action, ...extra } });
+  const { data, error } = await supabase.functions.invoke(BAMBU_FUNCTION, { body: { action, ...extra } });
   if (!error) return data as BambuReply;
   const ctx = (error as { context?: Response }).context;
   if (ctx instanceof Response) {

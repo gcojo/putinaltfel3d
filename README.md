@@ -356,7 +356,7 @@ Supabase → **SQL Editor** → **New query** → lipește tot conținutul fiși
 ### Pasul 2: funcția „bambu”
 
 1. Supabase → meniul din stânga → **Edge Functions** → **Deploy a new function** → **Via Editor**.
-2. Numele funcției: `bambu` (exact așa, cu litere mici).
+2. Numele funcției: `swift-responder`. Dacă îi dai alt nume, schimbă-l și în `src/lib/bambu.ts` (`BAMBU_FUNCTION`).
 3. Șterge codul de exemplu, deschide pe calculator `supabase/functions/bambu/index.ts`, copiază **tot** conținutul și lipește-l în editor.
 4. Apasă **Deploy function** și așteaptă să apară ca activă.
 
