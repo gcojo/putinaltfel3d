@@ -11,6 +11,7 @@ import { Field, Input } from '@/components/ui/Field';
 import { SkeletonCard } from '@/components/ui/Feedback';
 import { useFeedback } from '@/components/ui/Toast';
 import { Dot } from '@/components/ui/Status';
+import { BambuConnect } from '@/components/settings/BambuConnect';
 import { NOTIF_KEY, notificationsOn, notificationsSupported, showNotification } from '@/hooks/usePrintNotifications';
 
 const toNum = (s: string) => Number(String(s).replace(',', '.').trim());
@@ -87,6 +88,7 @@ export default function SettingsPage() {
   };
 
   return (
+    <>
     <form onSubmit={save} noValidate>
       <PageHeader
         title="Setări"
@@ -204,5 +206,10 @@ export default function SettingsPage() {
         </div>
       </div>
     </form>
+    {/* în afara formularului de setări: are formularul ei de conectare */}
+    <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <BambuConnect />
+    </div>
+    </>
   );
 }

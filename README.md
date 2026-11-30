@@ -21,6 +21,7 @@ Totul în română, cu sume în RON, instalabil pe telefon ca aplicație (PWA).
 9. [Cum se folosește](#9-cum-se-folosește)
 10. [Întrebări frecvente și probleme](#10-întrebări-frecvente-și-probleme)
 11. [Pentru dezvoltare](#11-pentru-dezvoltare)
+12. [Imprimanta live (Bambu Lab)](#12-imprimanta-live-bambu-lab)
 
 ---
 
@@ -337,3 +338,41 @@ tailwind.config.ts             design tokens: culori, tipografie, spațieri, ani
 Definite central în `tailwind.config.ts`: fundal `#0B0D10`, suprafețe `#14171C`, borduri `#22262D`, text `#FFFFFF` / `#8A9099`.
 Culorile de accent sunt **doar semnale de status**: roșu `#FF4747` (critic), portocaliu `#F39444` (atenție), verde `#5EC557` (operațional).
 Font: Helvetica Neue, cu Inter ca rezervă (inclus în aplicație, funcționează și offline).
+
+---
+
+## 12. Imprimanta live (Bambu Lab)
+
+Pe **Dashboard** apare cardul **„Imprimanta live”**: ce se printează acum, procentul, cât mai durează, ora la care e gata, stratul și temperaturile.
+Datele vin din **cloud-ul Bambu Lab**, la fel ca în aplicația Bambu Handy. Nu trebuie lăsat niciun calculator pornit acasă și nu schimbi nimic pe imprimantă.
+Totul se vede doar în panoul de administrare, după login.
+
+Se face **o singură dată**, în 3 pași:
+
+### Pasul 1: tabelul pentru cont
+
+Supabase → **SQL Editor** → **New query** → lipește tot conținutul fișierului `supabase/migrations/0005_bambu.sql` → **Run**.
+
+### Pasul 2: funcția „bambu”
+
+1. Supabase → meniul din stânga → **Edge Functions** → **Deploy a new function** → **Via Editor**.
+2. Numele funcției: `bambu` (exact așa, cu litere mici).
+3. Șterge codul de exemplu, deschide pe calculator `supabase/functions/bambu/index.ts`, copiază **tot** conținutul și lipește-l în editor.
+4. Apasă **Deploy function** și așteaptă să apară ca activă.
+
+> Lasă opțiunea **Verify JWT** pornită (e implicită): funcția răspunde doar când ești logat în aplicație.
+
+### Pasul 3: conectează contul Bambu Lab
+
+În aplicație → **Setări** → cardul **Bambu Lab** → scrie emailul și parola contului Bambu Lab → **Conectează**.
+Dacă Bambu îți trimite un cod pe email, îl scrii în câmpul care apare. Gata: Dashboard-ul arată imprimanta.
+
+**Bine de știut**
+
+- Parola **nu se salvează**. Se păstrează doar un token de acces, într-un tabel pe care site-ul nu îl poate citi. Îl folosește doar funcția.
+- Tokenul expiră **cam la 3 luni**. Atunci cardul îți spune să reconectezi contul: Setări → Bambu Lab → Deconectează → Conectează.
+- Cât timp ai Dashboard-ul deschis, starea se reîmprospătează la **30 de secunde** cât printează și la **2 minute** cât stă. Butonul ↻ o reîmprospătează imediat.
+- Funcția doar **citește**. Singurul mesaj trimis imprimantei e cererea de stare (`pushall`), aceeași pe care o trimite Bambu Handy.
+- Dacă imprimanta nu răspunde direct, cardul arată o **estimare** calculată din ultimul print pornit (ora de start + durata estimată de Bambu Studio) și scrie asta sub procent.
+- Metoda nu e oferită oficial de Bambu Lab. Dacă Bambu schimbă ceva și nu mai merge, restul aplicației funcționează normal.
+

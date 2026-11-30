@@ -11,7 +11,7 @@ const B = '22222222-2222-2222-2222-222222222222';
 
 // --- stub Supabase ---
 await db.exec(`
-  create role anon nologin; create role authenticated nologin;
+  create role anon nologin; create role authenticated nologin; create role service_role nologin;
   create schema auth; create schema storage;
   create table auth.users (id uuid primary key, email text, created_at timestamptz default now());
   create function auth.uid() returns uuid language sql stable as
@@ -30,6 +30,8 @@ await db.exec(read('supabase/migrations/0002_storage.sql'));
 await db.exec(read('supabase/migrations/0003_grants.sql'));
 await db.exec(read('supabase/migrations/0004_proiectare_stoc_catalog.sql'));
 await db.exec(read('supabase/migrations/0004_proiectare_stoc_catalog.sql')); // idempotentă
+await db.exec(read('supabase/migrations/0005_bambu.sql'));
+await db.exec(read('supabase/migrations/0005_bambu.sql')); // idempotentă
 console.log('✓ migrații aplicate');
 
 // setări create automat pentru userul existent; userul B primește setări prin trigger
@@ -159,4 +161,11 @@ await as(A, async () => {
   await assert.rejects(db.query(`insert into storage.objects (bucket_id, name) values ('poze-comenzi', '${B}/poza.jpg')`));
 });
 console.log('✓ storage: acces doar la folderul propriu');
+
+// 0005: tokenul Bambu nu poate fi citit din site (doar de funcția cu cheia de serviciu)
+await db.query(`insert into bambu_cont (user_id, token, uid) values ('${A}', 'secret', '1')`);
+await as(A, async () => {
+  await assert.rejects(db.query('select token from bambu_cont'), 'authenticated citește tokenul');
+});
+console.log('✓ 0005: tokenul Bambu e inaccesibil din site');
 console.log('\nToate testele SQL au trecut.');

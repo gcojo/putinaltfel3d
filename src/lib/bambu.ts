@@ -1,0 +1,84 @@
+// Legătura cu funcția Supabase „bambu” (supabase/functions/bambu): imprimanta live prin cloud-ul Bambu Lab.
+import type { Signal } from './constants';
+import { friendlyError } from './api';
+import { supabase } from './supabase';
+
+/** Starea imprimantei, așa cum o trimite funcția. */
+export interface LiveStatus {
+  online: boolean;
+  stare: string;
+  fisier: string | null;
+  procent: number | null;
+  minute_ramase: number | null;
+  strat: number | null;
+  straturi: number | null;
+  temp_duza: number | null;
+  temp_pat: number | null;
+  inceput: string | null;
+  poza: string | null;
+  greutate_g: number | null;
+  /** false = procent/timp estimate din ultimul print (imprimanta nu a răspuns direct) */
+  exact: boolean;
+  citit_la: string;
+}
+
+export interface BambuReply {
+  ok: boolean;
+  eroare?: string;
+  /** funcția „bambu” nu e instalată în Supabase */
+  fara_functie?: boolean;
+  /** migrația 0005 nu a fost rulată */
+  fara_tabel?: boolean;
+  conectat?: boolean;
+  token_expirat?: boolean;
+  imprimanta?: string | null;
+  model?: string | null;
+  email?: string | null;
+  expira_la?: string | null;
+  fara_imprimanta?: boolean;
+  status?: LiveStatus;
+  /** pașii de login: cod pe email sau autentificare în doi pași */
+  pas?: 'cod' | 'tfa';
+  tfaKey?: string;
+  mesaj?: string;
+}
+
+export async function callBambu(action: 'live' | 'cont' | 'login' | 'logout', extra: Record<string, unknown> = {}): Promise<BambuReply> {
+  const { data, error } = await supabase.functions.invoke('bambu', { body: { action, ...extra } });
+  if (!error) return data as BambuReply;
+  const ctx = (error as { context?: Response }).context;
+  if (ctx instanceof Response) {
+    if (ctx.status === 404) return { ok: false, fara_functie: true, eroare: 'Funcția „bambu” nu e instalată în Supabase.' };
+    try {
+      const j = await ctx.json();
+      if (j && typeof j.eroare === 'string') return j as BambuReply;
+    } catch {
+      /* răspuns fără JSON */
+    }
+  }
+  if (error.name === 'FunctionsFetchError') return { ok: false, fara_functie: true, eroare: 'Funcția „bambu” nu răspunde. Verifică dacă e instalată în Supabase.' };
+  return { ok: false, eroare: friendlyError(error) };
+}
+
+export const STARI: Record<string, { label: string; signal: Signal; activ: boolean }> = {
+  RUNNING: { label: 'Printează', signal: 'ok', activ: true },
+  PREPARE: { label: 'Pregătește', signal: 'ok', activ: true },
+  SLICING: { label: 'Pregătește', signal: 'ok', activ: true },
+  PAUSE: { label: 'Pauză', signal: 'warning', activ: true },
+  FAILED: { label: 'Eșuat', signal: 'critical', activ: false },
+  FINISH: { label: 'Terminat', signal: 'ok', activ: false },
+  IDLE: { label: 'Liberă', signal: 'neutral', activ: false },
+  OFFLINE: { label: 'Offline', signal: 'neutral', activ: false },
+};
+
+export const stareInfo = (s: string) => STARI[s] ?? { label: s, signal: 'neutral' as Signal, activ: false };
+
+/** 83 -> „1h 23min”, 45 -> „45 min”, 120 -> „2h” */
+export function minute(m: number | null | undefined): string {
+  if (m == null || !Number.isFinite(m)) return '—';
+  const t = Math.max(0, Math.round(m));
+  if (t < 60) return `${t} min`;
+  const h = Math.floor(t / 60);
+  const r = t % 60;
+  return r ? `${h}h ${r}min` : `${h}h`;
+}

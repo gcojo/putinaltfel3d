@@ -10,6 +10,7 @@ import { Money } from '@/components/ui/Money';
 import { Dot, Signal } from '@/components/ui/Status';
 import { ErrorBanner, Skeleton, SkeletonCard } from '@/components/ui/Feedback';
 import { PrinterBoard } from '@/components/dashboard/PrinterBoard';
+import { LivePrinter } from '@/components/dashboard/LivePrinter';
 import { WarningCard } from '@/components/dashboard/WarningCard';
 import { MonthlyBarChart } from '@/components/dashboard/MonthlyBarChart';
 import { DesignQueue } from '@/components/dashboard/DesignQueue';
@@ -73,6 +74,9 @@ export default function DashboardPage() {
         <DashboardSkeleton />
       ) : (
         <div className="stagger flex flex-col gap-4">
+          {/* Ce printează imprimanta acum (cloud Bambu Lab) */}
+          <LivePrinter />
+
           {/* Rândul 1: printer board + coadă (pe mobil: pods stivuite) */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
             <div className="lg:col-span-2">
