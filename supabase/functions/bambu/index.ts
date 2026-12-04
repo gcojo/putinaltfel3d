@@ -284,12 +284,38 @@ function jwtPayload(token: string): Record<string, unknown> {
   }
 }
 
+/** Caută „uid” oriunde în răspuns (uneori e în `data`, alteori ca text sau „uidStr”). */
+export function findUid(j: unknown, depth = 0): string | null {
+  if (!j || typeof j !== 'object' || depth > 3) return null;
+  const o = j as Record<string, unknown>;
+  for (const k of ['uid', 'uidStr', 'userId', 'user_id']) {
+    const v = o[k];
+    if ((typeof v === 'number' && v > 0) || (typeof v === 'string' && /^\d+$/.test(v))) return String(v);
+  }
+  for (const v of Object.values(o)) {
+    const f = typeof v === 'object' ? findUid(v, depth + 1) : null;
+    if (f) return f;
+  }
+  return null;
+}
+
 async function accountUid(token: string): Promise<string> {
-  const r = await bambu('/v1/design-user-service/my/preference', { token });
-  if (r.json.uid) return String(r.json.uid);
+  // tokenurile vechi (JWT) au ID-ul înăuntru
   const u = jwtPayload(token).username;
   if (typeof u === 'string' && u.startsWith('u_')) return u.slice(2);
-  throw new Error('Nu am putut afla ID-ul contului Bambu.');
+  // tokenurile noi nu: îl cerem de la API, din mai multe locuri
+  const tried: string[] = [];
+  for (const path of ['/v1/design-user-service/my/preference', '/v1/user-service/my/profile']) {
+    try {
+      const r = await bambu(path, { token });
+      const uid = findUid(r.json);
+      if (uid) return uid;
+      tried.push(`${path.split('/').pop()}: ${r.status}`);
+    } catch (e) {
+      tried.push(`${path.split('/').pop()}: ${e instanceof Error ? e.message : 'eroare'}`);
+    }
+  }
+  throw new Error(`Nu am putut afla ID-ul contului Bambu (${tried.join(', ')}).`);
 }
 
 interface Device {
