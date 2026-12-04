@@ -349,19 +349,52 @@ interface Device {
   dev_model_name?: string;
 }
 
-async function devices(token: string): Promise<{ status: number; list: Device[] }> {
-  const r = await bambu('/v1/iot-service/api/user/bind', { token });
-  return { status: r.status, list: Array.isArray(r.json.devices) ? (r.json.devices as Device[]) : [] };
+/** GET cu tokenul: întâi cu antetele de slicer, apoi ca browser (Cloudflare blochează uneori una din ele). */
+async function bambuGet(path: string, token: string, ok: (j: Record<string, unknown>) => boolean): Promise<{ status: number; json: Record<string, unknown>; note: string }> {
+  const notes: string[] = [];
+  let last = { status: 0, json: {} as Record<string, unknown> };
+  for (const headers of [BAMBU_HEADERS, BROWSER_HEADERS]) {
+    try {
+      const res = await fetch(`${API}${path}`, { headers: { ...headers, Authorization: `Bearer ${token}` } });
+      const text = await res.text();
+      let json: Record<string, unknown> = {};
+      try {
+        json = text ? JSON.parse(text) : {};
+      } catch {
+        /* nu e JSON */
+      }
+      last = { status: res.status, json };
+      if (res.ok && ok(json)) return { ...last, note: '' };
+      notes.push(`${res.status}${/cloudflare|cf-ray|just a moment/i.test(text) ? ' cloudflare' : ''}`);
+    } catch (e) {
+      notes.push(e instanceof Error ? e.message : 'eroare');
+    }
+  }
+  return { ...last, note: notes.join('/') };
 }
 
-async function lastTask(token: string, serial: string): Promise<Task | null> {
-  try {
-    const r = await bambu(`/v1/user-service/my/tasks?deviceId=${encodeURIComponent(serial)}&limit=1`, { token });
-    const hits = Array.isArray(r.json.hits) ? (r.json.hits as Task[]) : [];
-    return hits[0] ?? null;
-  } catch {
-    return null;
-  }
+async function devices(token: string): Promise<{ status: number; list: Device[]; note: string }> {
+  const r = await bambuGet('/v1/iot-service/api/user/bind', token, (j) => Array.isArray(j.devices));
+  return { status: r.status, list: Array.isArray(r.json.devices) ? (r.json.devices as Device[]) : [], note: r.note };
+}
+
+async function lastTask(token: string, serial: string | null): Promise<Task | null> {
+  const q = serial ? `deviceId=${encodeURIComponent(serial)}&` : '';
+  const r = await bambuGet(`/v1/user-service/my/tasks?${q}limit=1`, token, (j) => Array.isArray(j.hits));
+  const hits = Array.isArray(r.json.hits) ? (r.json.hits as Task[]) : [];
+  return hits[0] ?? null;
+}
+
+const pickA1 = (list: Device[]) => list.find((d) => /A1/i.test(`${d.dev_product_name ?? ''} ${d.dev_model_name ?? ''} ${d.name ?? ''}`)) ?? list[0];
+
+/** Imprimanta contului: din lista legată, iar dacă Bambu nu o dă, din ultimul print. */
+async function findPrinter(token: string): Promise<{ dev: Device | null; note: string; status: number }> {
+  const d = await devices(token);
+  const dev = pickA1(d.list);
+  if (dev) return { dev, note: '', status: d.status };
+  const t = await lastTask(token, null);
+  if (t?.deviceId) return { dev: { dev_id: t.deviceId }, note: '', status: d.status };
+  return { dev: null, note: `lista imprimante: ${d.note || `${d.status}, goală`}`, status: d.status };
 }
 
 // ------------------------------------------------------------------ Supabase (fără biblioteci)
@@ -426,8 +459,7 @@ type Out = Record<string, unknown>;
 
 async function saveLogin(userId: string, email: string, token: string, expiresIn: unknown): Promise<Out> {
   const { uid } = await accountUid(token);
-  const { list } = await devices(token);
-  const dev = list.find((d) => /A1/i.test(`${d.dev_product_name ?? ''} ${d.dev_model_name ?? ''} ${d.name ?? ''}`)) ?? list[0];
+  const { dev, note } = await findPrinter(token);
   const secs = num(expiresIn) ?? 90 * 86400;
   await db('POST', '', {
     user_id: userId,
@@ -440,7 +472,7 @@ async function saveLogin(userId: string, email: string, token: string, expiresIn
     expira_la: new Date(Date.now() + secs * 1000).toISOString(),
     actualizat_la: new Date().toISOString(),
   });
-  return { ok: true, conectat: true, imprimanta: dev?.name ?? null, model: dev?.dev_product_name ?? null, fara_imprimanta: !dev };
+  return { ok: true, conectat: true, imprimanta: dev?.name ?? null, model: dev?.dev_product_name ?? null, fara_imprimanta: !dev, detalii: note || undefined };
 }
 
 async function login(userId: string, p: { email?: string; parola?: string; cod?: string; tfaKey?: string }): Promise<Out> {
@@ -485,13 +517,27 @@ async function live(userId: string): Promise<Out> {
   const acc = await getAccount(userId);
   if (!acc) return { ok: true, conectat: false };
   const info = { conectat: true, imprimanta: acc.nume_imprimanta, model: acc.model, email: acc.email, expira_la: acc.expira_la };
-  if (!acc.serial) return { ok: true, ...info, eroare: 'Contul Bambu nu are nicio imprimantă legată.' };
+  if (!acc.serial) {
+    // la conectare Bambu nu ne-a dat imprimanta: mai încercăm acum
+    const f = await findPrinter(acc.token);
+    if (!f.dev) {
+      if (f.status === 401) return { ok: true, ...info, token_expirat: true, eroare: 'Conexiunea cu Bambu Lab a expirat. Conectează din nou contul din Setări.' };
+      return { ok: true, ...info, eroare: `Bambu Lab nu a trimis imprimanta contului (${f.note}). Încearcă din nou peste câteva minute.` };
+    }
+    acc.serial = f.dev.dev_id;
+    acc.nume_imprimanta = f.dev.name ?? acc.nume_imprimanta;
+    acc.model = f.dev.dev_product_name ?? acc.model;
+    await db('PATCH', `?user_id=eq.${userId}`, { serial: acc.serial, nume_imprimanta: acc.nume_imprimanta, model: acc.model, actualizat_la: new Date().toISOString() });
+  }
+  const serial = acc.serial;
 
-  const { status, list } = await devices(acc.token);
-  if (status === 401 || status === 403) return { ok: true, ...info, token_expirat: true, eroare: 'Conexiunea cu Bambu Lab a expirat. Conectează din nou contul din Setări.' };
-  const dev = list.find((d) => d.dev_id === acc.serial);
-  const online = dev?.online ?? false;
-  const task = await lastTask(acc.token, acc.serial);
+  const { status, list, note } = await devices(acc.token);
+  // 401 = token expirat; 403 poate fi și blocare Cloudflare, nu-l tratăm ca expirare
+  if (status === 401) return { ok: true, ...info, token_expirat: true, eroare: 'Conexiunea cu Bambu Lab a expirat. Conectează din nou contul din Setări.' };
+  const dev = list.find((d) => d.dev_id === serial);
+  const task = await lastTask(acc.token, serial);
+  // dacă lista nu a venit, presupunem pornită când ultimul print pare în desfășurare (MQTT confirmă)
+  const online = dev ? dev.online ?? false : !!note && !!task && !task.endTime;
 
   let report: Record<string, unknown> = {};
   let mqttEroare: string | null = null;
@@ -505,7 +551,7 @@ async function live(userId: string): Promise<Out> {
   }
   if (online && acc.uid) {
     try {
-      report = await readPrinter(acc.uid, acc.token, acc.serial);
+      report = await readPrinter(acc.uid, acc.token, serial);
     } catch (e) {
       mqttEroare = e instanceof Error ? e.message : String(e);
       if (mqttEroare === 'token_invalid') {

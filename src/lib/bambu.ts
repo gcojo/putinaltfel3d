@@ -36,6 +36,8 @@ export interface BambuReply {
   email?: string | null;
   expira_la?: string | null;
   fara_imprimanta?: boolean;
+  /** de ce nu s-a găsit imprimanta (pentru depanare) */
+  detalii?: string;
   status?: LiveStatus;
   /** de ce nu am citit imprimanta direct (pentru depanare) */
   mqtt_eroare?: string | null;

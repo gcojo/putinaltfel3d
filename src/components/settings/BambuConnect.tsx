@@ -46,7 +46,7 @@ export function BambuConnect() {
       setPas(null);
       setParola('');
       setCod('');
-      toast(r.fara_imprimanta ? 'Cont conectat, dar nu are nicio imprimantă legată.' : `Conectat: ${r.imprimanta ?? 'imprimanta Bambu'}.`);
+      toast(r.fara_imprimanta ? `Cont conectat, dar Bambu Lab nu a trimis imprimanta${r.detalii ? ` (${r.detalii})` : ''}. Reîncerc automat pe pagina principală.` : `Conectat: ${r.imprimanta ?? 'imprimanta Bambu'}.`);
     } finally {
       setBusy(false);
     }
