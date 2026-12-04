@@ -37,6 +37,8 @@ export interface BambuReply {
   expira_la?: string | null;
   fara_imprimanta?: boolean;
   status?: LiveStatus;
+  /** de ce nu am citit imprimanta direct (pentru depanare) */
+  mqtt_eroare?: string | null;
   /** pașii de login: cod pe email sau autentificare în doi pași */
   pas?: 'cod' | 'tfa';
   tfaKey?: string;

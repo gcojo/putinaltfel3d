@@ -143,7 +143,7 @@ export function LivePrinter() {
                 {s.stare === 'FINISH' ? 'Ultimul print s-a terminat.' : s.stare === 'FAILED' ? 'Ultimul print a eșuat. Verifică imprimanta.' : s.online ? 'Imprimanta e pornită și liberă.' : 'Pornește imprimanta ca să vezi starea live.'}
               </p>
             )}
-            <div className="num mt-3 text-xs text-muted">
+            <div className="num mt-3 text-xs text-muted" title={r?.mqtt_eroare ?? undefined}>
               actualizat la {time(s.citit_la)}
               {!s.exact && info?.activ && ' · estimare din Bambu Studio (imprimanta nu a răspuns direct)'}
             </div>

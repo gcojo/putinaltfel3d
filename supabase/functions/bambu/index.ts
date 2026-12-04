@@ -299,23 +299,45 @@ export function findUid(j: unknown, depth = 0): string | null {
   return null;
 }
 
-async function accountUid(token: string): Promise<string> {
+const BROWSER_HEADERS: Record<string, string> = {
+  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+  accept: 'application/json',
+};
+
+/**
+ * ID-ul contului (necesar pentru MQTT). Nu aruncă eroare: dacă Bambu nu-l dă, întoarce uid null
+ * și `incercari` (ce a răspuns fiecare adresă), iar site-ul merge mai departe cu estimarea.
+ */
+async function accountUid(token: string): Promise<{ uid: string | null; incercari: string }> {
   // tokenurile vechi (JWT) au ID-ul înăuntru
   const u = jwtPayload(token).username;
-  if (typeof u === 'string' && u.startsWith('u_')) return u.slice(2);
-  // tokenurile noi nu: îl cerem de la API, din mai multe locuri
+  if (typeof u === 'string' && u.startsWith('u_')) return { uid: u.slice(2), incercari: '' };
+  // tokenurile noi nu: îl cerem de la API, din mai multe locuri și cu două seturi de antete
   const tried: string[] = [];
-  for (const path of ['/v1/design-user-service/my/preference', '/v1/user-service/my/profile']) {
-    try {
-      const r = await bambu(path, { token });
-      const uid = findUid(r.json);
-      if (uid) return uid;
-      tried.push(`${path.split('/').pop()}: ${r.status}`);
-    } catch (e) {
-      tried.push(`${path.split('/').pop()}: ${e instanceof Error ? e.message : 'eroare'}`);
+  const hosts = [API, 'https://makerworld.com/api'];
+  for (const host of hosts) {
+    for (const path of ['/v1/design-user-service/my/preference', '/v1/user-service/my/profile']) {
+      for (const headers of [BAMBU_HEADERS, BROWSER_HEADERS]) {
+        try {
+          const res = await fetch(`${host}${path}`, { headers: { ...headers, Authorization: `Bearer ${token}` } });
+          const text = await res.text();
+          let json: unknown = null;
+          try {
+            json = JSON.parse(text);
+          } catch {
+            /* nu e JSON (ex. pagină Cloudflare) */
+          }
+          const uid = findUid(json);
+          if (uid) return { uid, incercari: '' };
+          const cf = /cloudflare|cf-ray|just a moment/i.test(text) ? ' cloudflare' : '';
+          tried.push(`${host.includes('makerworld') ? 'mw/' : ''}${path.split('/').pop()}${headers === BROWSER_HEADERS ? '(b)' : ''}: ${res.status}${cf}`);
+        } catch (e) {
+          tried.push(`${path.split('/').pop()}: ${e instanceof Error ? e.message : 'eroare'}`);
+        }
+      }
     }
   }
-  throw new Error(`Nu am putut afla ID-ul contului Bambu (${tried.join(', ')}).`);
+  return { uid: null, incercari: tried.join(', ') };
 }
 
 interface Device {
@@ -403,7 +425,7 @@ async function getAccount(userId: string): Promise<Account | null> {
 type Out = Record<string, unknown>;
 
 async function saveLogin(userId: string, email: string, token: string, expiresIn: unknown): Promise<Out> {
-  const uid = await accountUid(token);
+  const { uid } = await accountUid(token);
   const { list } = await devices(token);
   const dev = list.find((d) => /A1/i.test(`${d.dev_product_name ?? ''} ${d.dev_model_name ?? ''} ${d.name ?? ''}`)) ?? list[0];
   const secs = num(expiresIn) ?? 90 * 86400;
@@ -411,7 +433,7 @@ async function saveLogin(userId: string, email: string, token: string, expiresIn
     user_id: userId,
     email,
     token,
-    uid,
+    uid: uid ?? '', // gol = nu l-am aflat încă; „live” mai încearcă
     serial: dev?.dev_id ?? null,
     nume_imprimanta: dev?.name ?? null,
     model: dev?.dev_product_name ?? null,
@@ -473,7 +495,15 @@ async function live(userId: string): Promise<Out> {
 
   let report: Record<string, unknown> = {};
   let mqttEroare: string | null = null;
-  if (online) {
+  if (online && !acc.uid) {
+    // la conectare Bambu nu ne-a dat ID-ul contului: mai încercăm; fără el rămâne estimarea
+    const { uid, incercari } = await accountUid(acc.token);
+    if (uid) {
+      acc.uid = uid;
+      await db('PATCH', `?user_id=eq.${userId}`, { uid, actualizat_la: new Date().toISOString() });
+    } else mqttEroare = `fara_uid (${incercari})`;
+  }
+  if (online && acc.uid) {
     try {
       report = await readPrinter(acc.uid, acc.token, acc.serial);
     } catch (e) {
