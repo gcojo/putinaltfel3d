@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildStatus, connectPacket, encodeLength, mergeReports, publishPacket, readPublish, splitPackets, subscribePacket,
+  buildExtra, buildHistory, buildStatus, connectPacket, encodeLength, mergeReports, publishPacket, readPublish, splitPackets, subscribePacket,
 } from '../../supabase/functions/bambu/index';
 import { minute, stareInfo } from './bambu';
 
@@ -77,6 +77,56 @@ describe('starea imprimantei', () => {
     const done = { title: 'Breloc', startTime: '2026-11-30T08:00:00Z', endTime: '2026-11-30T10:00:00Z', costTime: 7200 };
     expect(buildStatus({}, true, done, now).stare).toBe('IDLE');
     expect(buildStatus({}, false, done, now)).toMatchObject({ stare: 'OFFLINE', procent: null, minute_ramase: null });
+  });
+});
+
+describe('detalii pentru pagina Imprimantă', () => {
+  it('diferențele nu șterg AMS-ul', () => {
+    const r = mergeReports([
+      JSON.stringify({ print: { gcode_state: 'RUNNING', mc_percent: 5, ams: { tray_now: '0', ams: [{ id: '0', tray: [{ id: '0', tray_type: 'PLA', tray_color: 'FF0000FF', remain: 80 }] }] } } }),
+      JSON.stringify({ print: { ams: { tray_now: '1' } } }),
+    ]);
+    expect(r.ams).toMatchObject({ tray_now: '1', ams: [{ id: '0' }] });
+  });
+
+  it('AMS, ventilatoare, viteză, erori', () => {
+    const x = buildExtra({
+      gcode_state: 'RUNNING',
+      nozzle_target_temper: 220,
+      bed_target_temper: 65,
+      chamber_temper: 0,
+      cooling_fan_speed: '15',
+      big_fan1_speed: '0',
+      big_fan2_speed: '7',
+      spd_lvl: 2,
+      spd_mag: 100,
+      wifi_signal: '-48dBm',
+      nozzle_diameter: '0.4',
+      nozzle_type: 'stainless_steel',
+      lights_report: [{ node: 'chamber_light', mode: 'on' }],
+      print_error: 0,
+      hms: [{ attr: 0x07000200, code: 0x00020001 }],
+      ams: {
+        tray_now: '1',
+        ams: [{ id: '0', tray: [{ id: '0', tray_type: 'PLA', tray_color: 'FF0000FF', remain: 80 }, { id: '1', tray_type: 'PETG', tray_color: '00FF00FF', remain: -1 }, { id: '2' }] }],
+      },
+      vt_tray: { id: '254', tray_type: '' },
+    })!;
+    expect(x).toMatchObject({ tinta_duza: 220, temp_camera: null, vent_piesa: 100, vent_aux: 0, vent_camera: 50, viteza: 2, wifi: '-48dBm', duza: '0.4 mm · stainless steel', lumina: true, eroare: null });
+    expect(x.hms).toEqual(['0700_0200_0002_0001']);
+    expect(x.ams).toEqual([
+      { nume: 'A1', material: 'PLA', culoare: '#FF0000', ramas: 80, activa: false },
+      { nume: 'A2', material: 'PETG', culoare: '#00FF00', ramas: null, activa: true },
+      { nume: 'A3', material: null, culoare: null, ramas: null, activa: false },
+    ]);
+    expect(buildExtra({})).toBeNull();
+  });
+
+  it('istoric', () => {
+    const [a] = buildHistory([
+      { id: 9, title: 'Vaza.3mf', startTime: '2026-11-30T08:00:00Z', endTime: '2026-11-30T09:30:00Z', costTime: 3600, weight: 42.5, status: 2, amsDetailMapping: [{ filamentType: 'PLA', sourceColor: 'FFFFFFFF', weight: 42.5 }] },
+    ]);
+    expect(a).toMatchObject({ id: '9', titlu: 'Vaza', minute: 90, greutate_g: 42.5, stare: 2, filamente: [{ material: 'PLA', culoare: '#FFFFFF', greutate_g: 42.5 }] });
   });
 });
 

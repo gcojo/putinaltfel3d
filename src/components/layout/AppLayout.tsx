@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
-  BookOpen, ChartColumn, ChevronsLeft, ChevronsRight, Cylinder, Ellipsis, LayoutGrid, ListOrdered, LogOut, Moon, Package, Plus, RefreshCw, Settings, Sun, Users,
+  BookOpen, ChartColumn, ChevronsLeft, ChevronsRight, Cylinder, Ellipsis, LayoutGrid, ListOrdered, LogOut, Moon, Package, Plus, Printer, RefreshCw, Settings, Sun, Users,
 } from 'lucide-react';
 import { PULL_TRIGGER, usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useAppBadge } from '@/hooks/useAppBadge';
@@ -28,6 +28,7 @@ const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutGrid, end: true },
   { to: '/comenzi', label: 'Comenzi', icon: Package },
   { to: '/coada', label: 'Coadă', icon: ListOrdered },
+  { to: '/imprimanta', label: 'Imprimantă', icon: Printer },
   { to: '/clienti', label: 'Clienți', icon: Users },
   { to: '/catalog', label: 'Catalog', icon: BookOpen },
   { to: '/filament', label: 'Filament', icon: Cylinder },

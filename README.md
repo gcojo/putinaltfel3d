@@ -344,6 +344,9 @@ Font: Helvetica Neue, cu Inter ca rezervă (inclus în aplicație, funcționeaz�
 ## 12. Imprimanta live (Bambu Lab)
 
 Pe **Dashboard** apare cardul **„Imprimanta live”**: ce se printează acum, procentul, cât mai durează, ora la care e gata, stratul și temperaturile.
+Tab-ul **„Imprimantă”** din meniu arată tot ce trimite Bambu: printul curent cu previzualizarea, temperaturile față de țintă, ventilatoarele, viteza,
+filamentul din AMS (culoare, material, cât a rămas, ce slot e în uz), Wi-Fi, lumina, avertizările (coduri HMS) și ultimele 12 printuri din cont.
+Dacă contul nu e conectat, îl poți conecta direct de acolo.
 Datele vin din **cloud-ul Bambu Lab**, la fel ca în aplicația Bambu Handy. Nu trebuie lăsat niciun calculator pornit acasă și nu schimbi nimic pe imprimantă.
 Totul se vede doar în panoul de administrare, după login.
 
@@ -361,6 +364,9 @@ Supabase → **SQL Editor** → **New query** → lipește tot conținutul fiși
 4. Apasă **Deploy function** și așteaptă să apară ca activă.
 
 > Lasă opțiunea **Verify JWT** pornită (e implicită): funcția răspunde doar când ești logat în aplicație.
+
+> **Actualizare:** când `supabase/functions/bambu/index.ts` se schimbă (ex. pentru detaliile din tab-ul „Imprimantă”), deschizi funcția
+> `swift-responder` în Supabase → **Code**, înlocuiești tot codul cu cel nou și apeși **Deploy**. Până atunci tab-ul arată doar ce știa și versiunea veche.
 
 ### Pasul 3: conectează contul Bambu Lab
 

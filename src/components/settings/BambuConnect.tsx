@@ -10,7 +10,7 @@ import { Skeleton } from '@/components/ui/Feedback';
 import { useFeedback } from '@/components/ui/Toast';
 
 /** Conectarea contului Bambu Lab (pentru „Imprimanta live” de pe Dashboard). */
-export function BambuConnect() {
+export function BambuConnect({ onChange }: { onChange?: () => void } = {}) {
   const { toast } = useFeedback();
   const [cont, setCont] = useState<BambuReply | null>(null);
   const [email, setEmail] = useState('');
@@ -43,6 +43,7 @@ export function BambuConnect() {
         return;
       }
       setCont(r);
+      onChange?.();
       setPas(null);
       setParola('');
       setCod('');
@@ -58,6 +59,7 @@ export function BambuConnect() {
     setBusy(false);
     if (!r.ok) return toast(r.eroare ?? 'Nu am putut deconecta contul.', 'error');
     setCont(r);
+    onChange?.();
     toast('Contul Bambu Lab a fost deconectat.');
   };
 
@@ -66,7 +68,7 @@ export function BambuConnect() {
 
   return (
     <Card>
-      <CardHeader title="Bambu Lab" sub="imprimanta live pe Dashboard" right={<Dot signal={cont?.conectat ? 'ok' : 'neutral'} />} />
+      <CardHeader title="Bambu Lab" sub="imprimanta live" right={<Dot signal={cont?.conectat ? 'ok' : 'neutral'} />} />
       <div className="flex flex-col gap-3 p-4">
         {!isConfigured ? (
           <p className="text-sm text-muted">Disponibil după ce aplicația e legată de Supabase.</p>

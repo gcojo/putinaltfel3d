@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, RefreshCw } from 'lucide-react';
-import { callBambu, minute, stareInfo, type BambuReply } from '@/lib/bambu';
+import { minute, stareInfo } from '@/lib/bambu';
+import { useBambuLive } from '@/hooks/useBambuLive';
 import { isConfigured } from '@/lib/supabase';
 import { relativeDateTime, time } from '@/lib/format';
 import { Card, CardHeader, ProgressBar } from '@/components/ui/Card';
@@ -9,45 +9,9 @@ import { Signal } from '@/components/ui/Status';
 import { IconButton } from '@/components/ui/Button';
 import { Skeleton } from '@/components/ui/Feedback';
 
-/** Cât de des întrebăm imprimanta: des cât printează, rar când stă. */
-const POLL_ACTIV = 30_000;
-const POLL_LIBER = 120_000;
-
 /** Ce printează imprimanta acum, citit prin cloud-ul Bambu Lab (funcția Supabase „bambu”). */
 export function LivePrinter() {
-  const [r, setR] = useState<BambuReply | null>(null);
-  const [busy, setBusy] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>();
-  const alive = useRef(true);
-
-  const load = useCallback(async () => {
-    clearTimeout(timer.current);
-    setBusy(true);
-    const res = await callBambu('live').catch((e) => ({ ok: false, eroare: String(e) }) as BambuReply);
-    if (!alive.current) return;
-    setR(res);
-    setBusy(false);
-    // fără conexiune configurată nu mai întrebăm automat
-    if (!res.ok || !res.conectat || res.token_expirat) return;
-    const delay = res.status && stareInfo(res.status.stare).activ ? POLL_ACTIV : POLL_LIBER;
-    timer.current = setTimeout(() => {
-      if (document.visibilityState === 'visible') void load();
-    }, delay);
-  }, []);
-
-  useEffect(() => {
-    alive.current = true;
-    if (!isConfigured) return;
-    void load();
-    // când revii în aplicație, datele se reîmprospătează imediat
-    const onVisible = () => document.visibilityState === 'visible' && void load();
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      alive.current = false;
-      clearTimeout(timer.current);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, [load]);
+  const { r, busy, load } = useBambuLive();
 
   if (!isConfigured) return null;
 
@@ -95,6 +59,9 @@ export function LivePrinter() {
           <>
             {info && <Signal signal={info.signal} label={info.label} pulse={s?.stare === 'RUNNING'} />}
             {refresh}
+            <Link to="/imprimanta" className="inline-flex items-center gap-1 text-xs text-muted hover:text-fg">
+              Detalii <ArrowRight className="h-3 w-3" />
+            </Link>
           </>
         }
       />

@@ -19,6 +19,7 @@ const StatsPage = lazy(() => import('@/pages/Stats'));
 const SettingsPage = lazy(() => import('@/pages/Settings'));
 const CatalogPage = lazy(() => import('@/pages/Catalog'));
 const FilamentPage = lazy(() => import('@/pages/Filament'));
+const PrinterPage = lazy(() => import('@/pages/Printer'));
 
 function Splash() {
   return (
@@ -75,6 +76,7 @@ export function AppRoutes() {
           <Route path="clienti/:id" element={<ClientDetailPage />} />
           <Route path="catalog" element={<CatalogPage />} />
           <Route path="filament" element={<FilamentPage />} />
+          <Route path="imprimanta" element={<PrinterPage />} />
           <Route path="statistici" element={<StatsPage />} />
           <Route path="setari" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />

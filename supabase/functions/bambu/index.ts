@@ -117,13 +117,23 @@ export function readPublish(p: MqttPacket): { topic: string; payload: string } {
   return { topic, payload: dec.decode(p.body.slice(start)) };
 }
 
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** Îmbină în adâncime: o diferență ca {ams:{tray_now:"1"}} nu șterge restul lui „ams”. */
+function deepMerge(into: Record<string, unknown>, from: Record<string, unknown>): void {
+  for (const [k, v] of Object.entries(from)) {
+    if (isObj(v) && isObj(into[k])) deepMerge(into[k] as Record<string, unknown>, v);
+    else into[k] = v;
+  }
+}
+
 /** Combină mesajele „print” primite (A1 trimite și diferențe, nu doar starea completă). */
 export function mergeReports(msgs: string[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const m of msgs) {
     try {
       const j = JSON.parse(m);
-      if (j && typeof j.print === 'object') Object.assign(out, j.print);
+      if (j && isObj(j.print)) deepMerge(out, j.print);
     } catch {
       /* mesaj incomplet sau alt format: îl ignorăm */
     }
@@ -220,6 +230,7 @@ export interface LiveStatus {
 }
 
 interface Task {
+  id?: number | string;
   title?: string;
   designTitle?: string;
   cover?: string;
@@ -228,6 +239,8 @@ interface Task {
   costTime?: number;
   weight?: number;
   deviceId?: string;
+  status?: number;
+  amsDetailMapping?: { filamentType?: string; sourceColor?: string; targetColor?: string; weight?: number }[];
 }
 
 export function buildStatus(report: Record<string, unknown>, online: boolean, task: Task | null, now = new Date()): LiveStatus {
@@ -255,6 +268,143 @@ export function buildStatus(report: Record<string, unknown>, online: boolean, ta
     exact: has,
     citit_la: now.toISOString(),
   };
+}
+
+/** Un slot de filament: AMS (lite) sau bobina externă. */
+export interface Tava {
+  /** „A1”…„A4” pentru AMS, „Ext” pentru bobina externă */
+  nume: string;
+  material: string | null;
+  /** #RRGGBB */
+  culoare: string | null;
+  /** procent rămas (doar dacă AMS-ul îl poate citi, altfel null) */
+  ramas: number | null;
+  activa: boolean;
+}
+
+/** Ce mai trimite imprimanta prin MQTT, pentru pagina „Imprimantă”. */
+export interface Extra {
+  tinta_duza: number | null;
+  tinta_pat: number | null;
+  temp_camera: number | null;
+  /** ventilatoare, în procente */
+  vent_piesa: number | null;
+  vent_aux: number | null;
+  vent_camera: number | null;
+  /** 1 silențios, 2 standard, 3 sport, 4 ludicrous */
+  viteza: number | null;
+  viteza_procent: number | null;
+  /** ex. „-45dBm” */
+  wifi: string | null;
+  duza: string | null;
+  lumina: boolean | null;
+  /** codul erorii de print, în hex (null = fără eroare) */
+  eroare: string | null;
+  /** coduri HMS active (avertizări ale imprimantei) */
+  hms: string[];
+  ams: Tava[];
+}
+
+const hex8 = (n: number) => (n >>> 0).toString(16).toUpperCase().padStart(8, '0');
+const color = (v: unknown): string | null => (typeof v === 'string' && /^[0-9a-f]{6}/i.test(v) ? `#${v.slice(0, 6).toUpperCase()}` : null);
+/** ventilatoarele vin pe o scară 0–15 */
+const fan = (v: unknown): number | null => {
+  const n = num(v);
+  return n == null ? null : Math.round((Math.min(15, Math.max(0, n)) / 15) * 10) * 10;
+};
+
+export function buildExtra(report: Record<string, unknown>): Extra | null {
+  if (typeof report.gcode_state !== 'string') return null;
+  const amsRoot = isObj(report.ams) ? report.ams : {};
+  const trayNow = num(amsRoot.tray_now);
+  const ams: Tava[] = [];
+  const units = Array.isArray(amsRoot.ams) ? amsRoot.ams : [];
+  units.forEach((u: unknown, ui: number) => {
+    if (!isObj(u)) return;
+    const unitId = num(u.id) ?? ui;
+    const trays = Array.isArray(u.tray) ? u.tray : [];
+    trays.forEach((t: unknown, ti: number) => {
+      if (!isObj(t)) return;
+      const trayId = num(t.id) ?? ti;
+      const remain = num(t.remain);
+      ams.push({
+        nume: `${String.fromCharCode(65 + unitId)}${trayId + 1}`,
+        material: typeof t.tray_type === 'string' && t.tray_type ? t.tray_type : null,
+        culoare: color(t.tray_color),
+        ramas: remain != null && remain >= 0 ? remain : null,
+        activa: trayNow === unitId * 4 + trayId,
+      });
+    });
+  });
+  const vt = isObj(report.vt_tray) ? report.vt_tray : null;
+  if (vt && (vt.tray_type || trayNow === 254)) {
+    ams.push({ nume: 'Ext', material: typeof vt.tray_type === 'string' && vt.tray_type ? vt.tray_type : null, culoare: color(vt.tray_color), ramas: null, activa: trayNow === 254 });
+  }
+  const err = num(report.print_error);
+  const hms = Array.isArray(report.hms)
+    ? report.hms.filter(isObj).map((h) => {
+        const x = hex8(num(h.attr) ?? 0) + hex8(num(h.code) ?? 0);
+        return `${x.slice(0, 4)}_${x.slice(4, 8)}_${x.slice(8, 12)}_${x.slice(12)}`;
+      })
+    : [];
+  const lights = Array.isArray(report.lights_report) ? report.lights_report.filter(isObj) : [];
+  const light = lights.find((l) => l.node === 'chamber_light') ?? lights[0];
+  const nozzle = num(report.nozzle_diameter);
+  const nozzleType = typeof report.nozzle_type === 'string' && report.nozzle_type ? ` · ${report.nozzle_type.replace(/_/g, ' ')}` : '';
+  return {
+    tinta_duza: num(report.nozzle_target_temper),
+    tinta_pat: num(report.bed_target_temper),
+    temp_camera: num(report.chamber_temper) || null, // A1 nu are senzor: trimite 0
+    vent_piesa: fan(report.cooling_fan_speed),
+    vent_aux: fan(report.big_fan1_speed),
+    vent_camera: fan(report.big_fan2_speed),
+    viteza: num(report.spd_lvl),
+    viteza_procent: num(report.spd_mag),
+    wifi: typeof report.wifi_signal === 'string' && report.wifi_signal ? report.wifi_signal : null,
+    duza: nozzle ? `${nozzle} mm${nozzleType}` : null,
+    lumina: light ? light.mode === 'on' : null,
+    eroare: err ? hex8(err) : null,
+    hms,
+    ams,
+  };
+}
+
+/** Un print din istoricul Bambu (ultimele lucrări). */
+export interface Lucrare {
+  id: string;
+  titlu: string;
+  poza: string | null;
+  inceput: string | null;
+  sfarsit: string | null;
+  minute: number | null;
+  greutate_g: number | null;
+  /** codul de stare trimis de Bambu (2 = terminat cu succes) */
+  stare: number | null;
+  filamente: { material: string | null; culoare: string | null; greutate_g: number | null }[];
+}
+
+export function buildHistory(list: Task[]): Lucrare[] {
+  return list.map((t, i) => {
+    const start = t.startTime ? new Date(t.startTime) : null;
+    const end = t.endTime ? new Date(t.endTime) : null;
+    const real = start && end ? Math.round((end.getTime() - start.getTime()) / 60000) : null;
+    const cost = num(t.costTime);
+    return {
+      id: String(t.id ?? i),
+      titlu: (t.title || t.designTitle || 'Print fără nume').replace(/\.(gcode|3mf)$/i, ''),
+      poza: t.cover ?? null,
+      inceput: start ? start.toISOString() : null,
+      sfarsit: end ? end.toISOString() : null,
+      minute: real != null && real > 0 ? real : cost != null ? Math.round(cost / 60) : null,
+      greutate_g: num(t.weight),
+      stare: num(t.status),
+      filamente: (Array.isArray(t.amsDetailMapping) ? t.amsDetailMapping : []).map((f) => ({
+        material: f.filamentType || null,
+        culoare: color(f.sourceColor ?? f.targetColor),
+        greutate_g: num(f.weight),
+      })),
+    };
+  });
 }
 
 // ------------------------------------------------------------------ API Bambu (HTTP)
@@ -378,11 +528,14 @@ async function devices(token: string): Promise<{ status: number; list: Device[];
   return { status: r.status, list: Array.isArray(r.json.devices) ? (r.json.devices as Device[]) : [], note: r.note };
 }
 
-async function lastTask(token: string, serial: string | null): Promise<Task | null> {
+async function tasks(token: string, serial: string | null, limit: number): Promise<Task[]> {
   const q = serial ? `deviceId=${encodeURIComponent(serial)}&` : '';
-  const r = await bambuGet(`/v1/user-service/my/tasks?${q}limit=1`, token, (j) => Array.isArray(j.hits));
-  const hits = Array.isArray(r.json.hits) ? (r.json.hits as Task[]) : [];
-  return hits[0] ?? null;
+  const r = await bambuGet(`/v1/user-service/my/tasks?${q}limit=${limit}`, token, (j) => Array.isArray(j.hits));
+  return Array.isArray(r.json.hits) ? (r.json.hits as Task[]) : [];
+}
+
+async function lastTask(token: string, serial: string | null): Promise<Task | null> {
+  return (await tasks(token, serial, 1))[0] ?? null;
 }
 
 const pickA1 = (list: Device[]) => list.find((d) => /A1/i.test(`${d.dev_product_name ?? ''} ${d.dev_model_name ?? ''} ${d.name ?? ''}`)) ?? list[0];
@@ -513,7 +666,7 @@ async function login(userId: string, p: { email?: string; parola?: string; cod?:
   return { ok: false, eroare: 'Email sau parolă greșită pentru contul Bambu Lab.' };
 }
 
-async function live(userId: string): Promise<Out> {
+async function live(userId: string, istoric = false): Promise<Out> {
   const acc = await getAccount(userId);
   if (!acc) return { ok: true, conectat: false };
   const info = { conectat: true, imprimanta: acc.nume_imprimanta, model: acc.model, email: acc.email, expira_la: acc.expira_la };
@@ -535,7 +688,9 @@ async function live(userId: string): Promise<Out> {
   // 401 = token expirat; 403 poate fi și blocare Cloudflare, nu-l tratăm ca expirare
   if (status === 401) return { ok: true, ...info, token_expirat: true, eroare: 'Conexiunea cu Bambu Lab a expirat. Conectează din nou contul din Setări.' };
   const dev = list.find((d) => d.dev_id === serial);
-  const task = await lastTask(acc.token, serial);
+  // pagina „Imprimantă” cere și istoricul: îl luăm din același apel
+  const recent = await tasks(acc.token, serial, istoric ? 12 : 1);
+  const task = recent[0] ?? null;
   // dacă lista nu a venit, presupunem pornită când ultimul print pare în desfășurare (MQTT confirmă)
   const online = dev ? dev.online ?? false : !!note && !!task && !task.endTime;
 
@@ -559,7 +714,16 @@ async function live(userId: string): Promise<Out> {
       }
     }
   }
-  return { ok: true, ...info, imprimanta: dev?.name ?? acc.nume_imprimanta, status: buildStatus(report, online, task), mqtt_eroare: mqttEroare };
+  return {
+    ok: true,
+    ...info,
+    imprimanta: dev?.name ?? acc.nume_imprimanta,
+    model: dev?.dev_product_name ?? acc.model,
+    status: buildStatus(report, online, task),
+    extra: buildExtra(report),
+    ...(istoric ? { istoric: buildHistory(recent) } : {}),
+    mqtt_eroare: mqttEroare,
+  };
 }
 
 export async function handler(req: Request): Promise<Response> {
@@ -571,7 +735,7 @@ export async function handler(req: Request): Promise<Response> {
     const p = await req.json().catch(() => ({}));
     switch (p.action) {
       case 'live':
-        return reply(await live(userId));
+        return reply(await live(userId, p.istoric === true));
       case 'cont': {
         const acc = await getAccount(userId);
         return reply(

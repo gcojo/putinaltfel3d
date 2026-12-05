@@ -22,6 +22,46 @@ export interface LiveStatus {
   citit_la: string;
 }
 
+/** Un slot de filament: AMS (lite) sau bobina externă. */
+export interface Tava {
+  nume: string;
+  material: string | null;
+  culoare: string | null;
+  ramas: number | null;
+  activa: boolean;
+}
+
+/** Detalii trimise direct de imprimantă (doar când a răspuns prin MQTT). */
+export interface LiveExtra {
+  tinta_duza: number | null;
+  tinta_pat: number | null;
+  temp_camera: number | null;
+  vent_piesa: number | null;
+  vent_aux: number | null;
+  vent_camera: number | null;
+  viteza: number | null;
+  viteza_procent: number | null;
+  wifi: string | null;
+  duza: string | null;
+  lumina: boolean | null;
+  eroare: string | null;
+  hms: string[];
+  ams: Tava[];
+}
+
+/** Un print din istoricul contului Bambu. */
+export interface Lucrare {
+  id: string;
+  titlu: string;
+  poza: string | null;
+  inceput: string | null;
+  sfarsit: string | null;
+  minute: number | null;
+  greutate_g: number | null;
+  stare: number | null;
+  filamente: { material: string | null; culoare: string | null; greutate_g: number | null }[];
+}
+
 export interface BambuReply {
   ok: boolean;
   eroare?: string;
@@ -39,6 +79,10 @@ export interface BambuReply {
   /** de ce nu s-a găsit imprimanta (pentru depanare) */
   detalii?: string;
   status?: LiveStatus;
+  /** lipsește dacă funcția din Supabase e o versiune mai veche sau imprimanta n-a răspuns direct */
+  extra?: LiveExtra | null;
+  /** doar când e cerut cu { istoric: true } */
+  istoric?: Lucrare[];
   /** de ce nu am citit imprimanta direct (pentru depanare) */
   mqtt_eroare?: string | null;
   /** pașii de login: cod pe email sau autentificare în doi pași */
@@ -79,6 +123,8 @@ export const STARI: Record<string, { label: string; signal: Signal; activ: boole
 };
 
 export const stareInfo = (s: string) => STARI[s] ?? { label: s, signal: 'neutral' as Signal, activ: false };
+
+export const VITEZE: Record<number, string> = { 1: 'Silențios', 2: 'Standard', 3: 'Sport', 4: 'Ludicrous' };
 
 /** 83 -> „1h 23min”, 45 -> „45 min”, 120 -> „2h” */
 export function minute(m: number | null | undefined): string {
