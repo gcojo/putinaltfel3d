@@ -55,6 +55,8 @@ Migrațiile creează tabelele (clienți, comenzi, încasări, setări, istoric),
 
 > **Ai deja aplicația instalată?** Rulează doar `0004_proiectare_stoc_catalog.sql` (o singură dată). Adaugă taxa de proiectare, comenzile cu mai multe culori, stocul de filament și catalogul. Până o rulezi, restul aplicației merge normal, iar paginile Catalog și Filament îți arată ce ai de făcut.
 
+> **Automatizări cu imprimanta (scăderea filamentului după fiecare print):** rulează și `0006_automatizari.sql`. După fiecare print terminat pe Bambu, gramele reale se scad din stoc, iar comanda printului devine „Finalizată” singură. Se pornește / oprește din **Setări → Automatizări Bambu**.
+
 > Migrațiile pot fi rulate de mai multe ori fără probleme.
 
 ## 4. Creează userul admin

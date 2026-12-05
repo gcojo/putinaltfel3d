@@ -23,6 +23,66 @@ interface Form {
   rate: string;
 }
 
+/** Scăderea automată a filamentului după fiecare print Bambu (migrația 0006). */
+function AutoBambuCard() {
+  const { settings, reload } = useData();
+  const { toast } = useFeedback();
+  const [busy, setBusy] = useState(false);
+  const since = settings.auto_bambu_de_la;
+  const on = !!since;
+
+  const toggle = async () => {
+    setBusy(true);
+    try {
+      await api.setAutoBambu(!on);
+      toast(on ? 'Automatizarea e oprită: stocul se scade doar când finalizezi o comandă.' : 'Automatizarea e pornită: fiecare print de acum se scade din stoc.');
+      await reload();
+    } catch (e) {
+      toast(api.friendlyError(e), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader title="Automatizări Bambu" sub="stoc și comenzi actualizate de imprimantă" right={<Dot signal={on ? 'ok' : 'neutral'} />} />
+      <div className="flex flex-col gap-3 p-4">
+        {since === undefined ? (
+          <p className="text-sm text-muted">
+            Rulează în Supabase migrația <code className="text-fg">0006_automatizari.sql</code> (SQL Editor → Run) ca să pornească.
+          </p>
+        ) : (
+          <>
+            <ul className="flex list-disc flex-col gap-1 pl-4 text-sm text-muted">
+              <li>
+                <span className="text-fg">Print terminat</span> → gramele reale (de la imprimantă) se scad din stocul de filament.
+              </li>
+              <li>
+                Dacă printul e al unei comenzi, comanda devine <span className="text-fg">Finalizată</span> singură.
+              </li>
+              <li>
+                <span className="text-fg">Print pornit</span> cu același nume ca o comandă din coadă → comanda devine „Se printează”.
+              </li>
+              <li>Rola pe terminate după un print → avertizare (și notificare, dacă sunt pornite).</li>
+            </ul>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant={on ? 'ghost' : 'primary'} loading={busy} onClick={toggle}>
+                {on ? 'Oprește automatizarea' : 'Pornește automatizarea'}
+              </Button>
+              {on && <span className="text-xs text-muted">activă din {new Date(since!).toLocaleString('ro-RO', { dateStyle: 'medium', timeStyle: 'short' })}</span>}
+            </div>
+            <p className="text-xs text-muted">
+              Merge cât aplicația e deschisă, iar printurile terminate cât a fost închisă se scad când o deschizi (din ultimele 12 printuri). Pune fișierelor
+              din Bambu Studio un nume asemănător cu titlul comenzii ca să fie recunoscute.
+            </p>
+          </>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 export default function SettingsPage() {
   const { settings, loading, reload, migrated } = useData();
   const [notif, setNotif] = useState(notificationsOn);
@@ -196,6 +256,8 @@ export default function SettingsPage() {
               </p>
             </div>
           </Card>
+
+          <AutoBambuCard />
 
           <Card>
             <CardHeader title="Program imprimantă" />

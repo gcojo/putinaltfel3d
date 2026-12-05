@@ -19,6 +19,8 @@ export interface Settings {
   adaos_procent: number;
   /** lipsește până la rularea migrației 0004 */
   tarif_proiectare_lei_ora?: number;
+  /** de când se scad automat printurile Bambu; null = oprit, lipsește până la migrația 0006 */
+  auto_bambu_de_la?: string | null;
   updated_at: string;
 }
 
@@ -87,9 +89,23 @@ export interface FilamentMove {
   culoare: string | null;
   /** + rolă adăugată, − consum */
   grame: number;
-  tip: 'rola' | 'comanda' | 'ajustare';
+  /** print = consum real al unui print Bambu fără comandă */
+  tip: 'rola' | 'comanda' | 'ajustare' | 'print';
   order_id: number | null;
   note: string | null;
+  /** printul Bambu din care vine consumul (migrația 0006) */
+  bambu_print_id?: number | null;
+  created_at: string;
+}
+
+/** Un print Bambu deja scăzut din stoc. */
+export interface BambuPrint {
+  id: number;
+  task_id: string;
+  titlu: string | null;
+  sfarsit: string | null;
+  grame: number;
+  order_id: number | null;
   created_at: string;
 }
 

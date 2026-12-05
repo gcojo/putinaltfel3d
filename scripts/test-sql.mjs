@@ -168,4 +168,47 @@ await as(A, async () => {
   await assert.rejects(db.query('select token from bambu_cont'), 'authenticated citește tokenul');
 });
 console.log('✓ 0005: tokenul Bambu e inaccesibil din site');
+
+await db.exec(read('supabase/migrations/0006_automatizari.sql'));
+await db.exec(read('supabase/migrations/0006_automatizari.sql')); // idempotentă
+await as(A, async () => {
+  const since = (await db.query(`select auto_bambu_de_la from settings`)).rows[0].auto_bambu_de_la;
+  assert.ok(since, 'automatizarea pornește din momentul migrației');
+  const g = async (c) => (await db.query(`select coalesce(sum(grame),0)::float g from filament_moves where material='PLA' and culoare=$1`, [c])).rows[0].g;
+  await db.query(`insert into filament_moves (material, culoare, grame, tip) values ('PLA', 'Auto', 1000, 'rola')`);
+  const o = (await db.query(`insert into orders (titlu, material, culoare, grame_filament, durata_print_ore, status)
+    values ('Auto', 'PLA', 'Auto', 100, 2, 'se_printeaza') returning id`)).rows[0].id;
+
+  // print terminat al comenzii: finalizată + gramele reale (80) în loc de estimare (100)
+  const fil = JSON.stringify([{ material: 'PLA', culoare: 'Auto', grame: 80 }]);
+  let r = await db.query(`select bambu_print_done('t1', 'Auto plate', '2026-12-05T12:00:00Z', $1, $2::jsonb) ok`, [o, fil]);
+  assert.equal(r.rows[0].ok, true);
+  const st = (await db.query(`select status, data_finalizare from orders where id=$1`, [o])).rows[0];
+  assert.equal(st.status, 'finalizata');
+  assert.equal(new Date(st.data_finalizare).toISOString(), '2026-12-05T12:00:00.000Z');
+  assert.equal(await g('Auto'), 920);
+  // același print a doua oară: nimic
+  r = await db.query(`select bambu_print_done('t1', 'Auto plate', now(), $1, $2::jsonb) ok`, [o, fil]);
+  assert.equal(r.rows[0].ok, false);
+  assert.equal(await g('Auto'), 920);
+  // „Anulează” pe comandă: consumul real dispare
+  await db.query(`update orders set status='se_printeaza' where id=$1`, [o]);
+  assert.equal(await g('Auto'), 1000);
+
+  // print fără comandă
+  await db.query(`select bambu_print_done('t2', 'Cub test', now(), null, '[{"material":"PLA","culoare":"Auto","grame":12.5}]'::jsonb)`);
+  const p = (await db.query(`select tip, note, grame::float g from filament_moves where tip='print'`)).rows[0];
+  assert.deepEqual(p, { tip: 'print', note: 'Cub test', g: -12.5 });
+  // ștergerea printului procesat șterge și consumul lui
+  await db.query(`delete from bambu_prints where task_id='t2'`);
+  assert.equal(await g('Auto'), 1000);
+});
+await as(B, async () => {
+  assert.equal((await db.query(`select count(*)::int n from bambu_prints`)).rows[0].n, 0, 'B vede printurile lui A');
+  // B nu poate finaliza comanda lui A
+  const oa = (await db.query(`select bambu_print_done('x', 'x', now(), (select max(id) from orders), '[]'::jsonb) ok`)).rows[0];
+  assert.equal(oa.ok, true);
+  assert.equal((await db.query(`select order_id from bambu_prints where task_id='x'`)).rows[0].order_id, null);
+});
+console.log('✓ 0006: print Bambu terminat -> finalizare + grame reale, o singură dată, print fără comandă, RLS');
 console.log('\nToate testele SQL au trecut.');

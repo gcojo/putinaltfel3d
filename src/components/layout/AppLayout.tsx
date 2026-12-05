@@ -12,6 +12,7 @@ import { useData } from '@/hooks/useData';
 import { useOrderPanel } from '@/components/orders/OrderPanelProvider';
 import { useTheme } from '@/hooks/useTheme';
 import { usePrintNotifications } from '@/hooks/usePrintNotifications';
+import { useBambuAuto } from '@/hooks/useBambuAuto';
 
 /** Soare / lună suprapuse: iconița activă intră rotindu-se, cealaltă iese. */
 function ThemeIcon({ dark, className = 'h-[18px] w-[18px]' }: { dark: boolean; className?: string }) {
@@ -48,6 +49,7 @@ export function AppLayout() {
   const { newOrder } = useOrderPanel();
   const { isDark, toggle: toggleTheme } = useTheme();
   usePrintNotifications();
+  useBambuAuto();
   const themeLabel = isDark ? 'Mod luminos' : 'Mod întunecat';
   const [expanded, setExpanded] = useState(() => {
     try {

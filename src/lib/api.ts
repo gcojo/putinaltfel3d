@@ -1,6 +1,6 @@
 // Toate apelurile către Supabase, cu mesaje de eroare în română.
 import type {
-  Client, ClientInput, FilamentMove, FilamentMoveInput, Order, OrderEvent, OrderInput, OrderStatus, Payment, PaymentInput,
+  BambuPrint, Client, Component, ClientInput, FilamentMove, FilamentMoveInput, Order, OrderEvent, OrderInput, OrderStatus, Payment, PaymentInput,
   Product, ProductInput, Settings, SettingsInput,
 } from '@/types/db';
 import { PHOTO_BUCKET, supabase } from './supabase';
@@ -167,6 +167,30 @@ export async function addFilamentMove(input: FilamentMoveInput): Promise<Filamen
 
 export async function deleteFilamentMove(id: number) {
   check(await supabase.from('filament_moves').delete().eq('id', id));
+}
+
+// ------------------------------------------------------------------ automatizări Bambu (migrația 0006)
+
+/** Printurile Bambu deja procesate; null = migrația 0006 nu a fost rulată. */
+export async function fetchBambuPrints(): Promise<BambuPrint[] | null> {
+  const res = await supabase.from('bambu_prints').select('*').order('sfarsit', { ascending: false }).limit(200);
+  if (res.error) return null;
+  return res.data as BambuPrint[];
+}
+
+/** Scade din stoc un print terminat (și finalizează comanda lui). false = era deja procesat. */
+export async function bambuPrintDone(p: { task: string; titlu: string; sfarsit: string | null; order: number | null; filamente: Component[] }): Promise<boolean> {
+  const res = await supabase.rpc('bambu_print_done', {
+    p_task: p.task, p_titlu: p.titlu, p_sfarsit: p.sfarsit, p_order: p.order, p_filamente: p.filamente,
+  });
+  return check(res) as boolean;
+}
+
+/** Pornește / oprește scăderea automată (de acum înainte). */
+export async function setAutoBambu(on: boolean): Promise<void> {
+  const { data: u } = await supabase.auth.getUser();
+  if (!u.user) throw new ApiError('Sesiunea a expirat. Autentifică-te din nou.');
+  check(await supabase.from('settings').update({ auto_bambu_de_la: on ? new Date().toISOString() : null }).eq('user_id', u.user.id));
 }
 
 // ------------------------------------------------------------------ poze

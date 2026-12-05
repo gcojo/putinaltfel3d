@@ -17,7 +17,7 @@ import { useFeedback } from '@/components/ui/Toast';
 import { useColors, useMaterials } from '@/components/orders/printFields';
 import { useOrderPanel } from '@/components/orders/OrderPanelProvider';
 
-const MOVE_LABEL: Record<FilamentMove['tip'], string> = { rola: 'Rolă adăugată', comanda: 'Consum comandă', ajustare: 'Corecție' };
+const MOVE_LABEL: Record<FilamentMove['tip'], string> = { rola: 'Rolă adăugată', comanda: 'Consum comandă', ajustare: 'Corecție', print: 'Print Bambu' };
 
 function AddRoll({ initial, onDone }: { initial?: { material: string; culoare: string }; onDone: () => void }) {
   const { reload } = useData();
@@ -228,7 +228,7 @@ export default function FilamentPage() {
     <>
       <PageHeader
         title="Filament"
-        sub={migrated ? `${grams(total)} în stoc · consumul se scade automat când finalizezi o comandă` : 'stoc pe material și culoare'}
+        sub={migrated ? `${grams(total)} în stoc · consumul se scade automat după fiecare print` : 'stoc pe material și culoare'}
         actions={
           <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setAdding({ material: 'PLA', culoare: '' })} disabled={!migrated}>
             Rolă nouă
