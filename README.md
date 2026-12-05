@@ -55,7 +55,7 @@ Migrațiile creează tabelele (clienți, comenzi, încasări, setări, istoric),
 
 > **Ai deja aplicația instalată?** Rulează doar `0004_proiectare_stoc_catalog.sql` (o singură dată). Adaugă taxa de proiectare, comenzile cu mai multe culori, stocul de filament și catalogul. Până o rulezi, restul aplicației merge normal, iar paginile Catalog și Filament îți arată ce ai de făcut.
 
-> **Automatizări cu imprimanta (scăderea filamentului după fiecare print):** rulează și `0006_automatizari.sql`. După fiecare print terminat pe Bambu, gramele reale se scad din stoc, iar comanda printului devine „Finalizată” singură. Se pornește / oprește din **Setări → Automatizări Bambu**.
+> **Automatizări cu imprimanta (scăderea filamentului după fiecare print):** rulează `0006_automatizari.sql` și `0007_notificari.sql` (vezi secțiunea 12, pasul 4). După fiecare print terminat pe Bambu, gramele reale se scad din stoc, iar comanda printului devine „Finalizată” singură. Se pornește / oprește din **Setări → Automatizări Bambu**.
 
 > Migrațiile pot fi rulate de mai multe ori fără probleme.
 
@@ -383,4 +383,23 @@ Dacă Bambu îți trimite un cod pe email, îl scrii în câmpul care apare. Gat
 - Funcția doar **citește**. Singurul mesaj trimis imprimantei e cererea de stare (`pushall`), aceeași pe care o trimite Bambu Handy.
 - Dacă imprimanta nu răspunde direct, cardul arată o **estimare** calculată din ultimul print pornit (ora de start + durata estimată de Bambu Studio) și scrie asta sub procent.
 - Metoda nu e oferită oficial de Bambu Lab. Dacă Bambu schimbă ceva și nu mai merge, restul aplicației funcționează normal.
+
+### Pasul 4: automatizări și notificări (merg și cu aplicația închisă)
+
+1. Supabase → **SQL Editor** → rulează, pe rând, `supabase/migrations/0006_automatizari.sql` și `supabase/migrations/0007_notificari.sql`.
+2. Dacă ai instalat funcția înainte de această versiune: **Edge Functions** → `swift-responder` → **Code** → lipește din nou **tot** fișierul
+   `supabase/functions/bambu/index.ts` → **Deploy**.
+3. Deschide aplicația o dată. Funcția își programează singură un cron care rulează **la 5 minute**. În **Setări → Automatizări Bambu** scrie
+   „Rulează pe server la fiecare 5 minute” când e gata.
+4. Pe fiecare telefon sau calculator pe care vrei să fii anunțat: **Setări → Notificări → Pornește notificările** (apoi „Trimite un test”).
+   Pe iPhone merge doar din aplicația instalată pe ecranul principal (Safari → Partajează → Adaugă pe ecranul principal).
+
+Ce se întâmplă singur, de atunci:
+
+- **Print terminat** → gramele reale trimise de imprimantă se scad din stocul de filament și primești notificare pe telefon.
+- Dacă printul e al unei comenzi (marcată „Se printează”, sau fișierul are un nume asemănător cu titlul comenzii), comanda devine **Finalizată**.
+- **Print pornit** cu numele unei comenzi din coadă → comanda devine „Se printează”.
+- **Rolă pe terminate** (sub 150 g) după un print → notificare.
+
+> Dacă în Setări scrie că cron-ul nu a putut fi programat: Supabase → **Database → Extensions** → pornește `pg_cron` și `pg_net`, apoi rulează din nou `0007_notificari.sql` și redeschide aplicația.
 

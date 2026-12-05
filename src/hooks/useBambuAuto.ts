@@ -1,4 +1,6 @@
-// Automatizări cu imprimanta Bambu, cât timp aplicația e deschisă (și la fiecare revenire în ea):
+// Automatizări cu imprimanta Bambu. Le face funcția din Supabase (action „sync”), care rulează singură și la 5 minute,
+// deci merg și cu aplicația închisă; aici o chemăm imediat când aplicația e deschisă și arătăm ce s-a întâmplat.
+// Dacă funcția instalată e mai veche, aplicația face aceleași lucruri singură:
 //   • print terminat  -> gramele reale se scad din stoc; comanda lui devine „Finalizată”
 //   • print pornit    -> comanda din coadă cu același nume devine „Se printează”
 //   • rolă pe terminate după un print -> notificare
@@ -16,6 +18,8 @@ import { useData } from './useData';
 
 const EVERY = 4 * 60_000;
 const STARTED_KEY = 'auto-start-done';
+/** ce a răspuns serverul despre cron (afișat în Setări) */
+export const CRON_KEY = 'bambu-cron';
 
 function startedOnce(key: string): boolean {
   try {
@@ -61,8 +65,32 @@ export function useBambuAuto() {
 
     const sync = async () => {
       const { data: d, toast: say } = latest.current;
+      if (!d.settings.auto_bambu_de_la) return; // oprit din Setări
+      const s = await callBambu('sync');
+      if (!alive) return;
+      if (s.ok) {
+        try {
+          localStorage.setItem(CRON_KEY, s.cron ? 'ok' : s.cron_eroare || 'nu');
+        } catch {
+          /* stocare indisponibilă */
+        }
+        const ev = s.evenimente ?? [];
+        for (const e of ev) {
+          say(e.text, e.tip);
+          // fără push pe server, măcar notificarea locală
+          if (!s.push && e.tip !== 'info' && notificationsOn()) void showNotification(e.tip === 'error' ? 'Filament pe terminate' : 'Print terminat', e.text, `auto-${e.text.slice(0, 40)}`);
+        }
+        if (ev.length) await latest.current.data.reload();
+        return;
+      }
+      // funcția veche („Acțiune necunoscută”) sau fără migrația 0007: o facem din aplicație
+      if (s.fara_migratie || /necunoscut/i.test(s.eroare ?? '')) await syncLocal();
+    };
+
+    const syncLocal = async () => {
+      const { data: d, toast: say } = latest.current;
       const from = d.settings.auto_bambu_de_la;
-      if (!from) return; // oprit din Setări
+      if (!from) return;
       const r = await callBambu('live', { istoric: true });
       if (!alive || !r.ok || !r.conectat || r.token_expirat) return;
 

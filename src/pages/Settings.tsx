@@ -13,6 +13,8 @@ import { useFeedback } from '@/components/ui/Toast';
 import { Dot } from '@/components/ui/Status';
 import { BambuConnect } from '@/components/settings/BambuConnect';
 import { NOTIF_KEY, notificationsOn, notificationsSupported, showNotification } from '@/hooks/usePrintNotifications';
+import { CRON_KEY } from '@/hooks/useBambuAuto';
+import { disablePush, enablePush, pushSupported, testPush } from '@/lib/push';
 
 const toNum = (s: string) => Number(String(s).replace(',', '.').trim());
 const valid = (s: string) => String(s).trim() !== '' && Number.isFinite(toNum(s));
@@ -23,6 +25,94 @@ interface Form {
   rate: string;
 }
 
+/** Notificări: locale (ora estimată) + push de la server (print terminat, și cu aplicația închisă). */
+function NotificationsCard({ notif, setNotif }: { notif: boolean; setNotif: (v: boolean) => void }) {
+  const { toast } = useFeedback();
+  const [push, setPush] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!pushSupported()) return setPush(false);
+    let alive = true;
+    navigator.serviceWorker
+      .getRegistration()
+      .then((reg) => reg?.pushManager.getSubscription())
+      .then((sub) => alive && setPush(!!sub))
+      .catch(() => alive && setPush(false));
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const subscribe = async () => {
+    const err = await enablePush();
+    setPush(!err);
+    if (err) toast(`Notificările merg doar cu aplicația deschisă: ${err}`, 'error');
+    else toast('Gata: primești notificare când se termină un print, și cu aplicația închisă.');
+  };
+
+  const toggle = async () => {
+    setBusy(true);
+    try {
+      if (notif) {
+        try { localStorage.setItem(NOTIF_KEY, '0'); } catch { /* stocare indisponibilă */ }
+        setNotif(false);
+        await disablePush().catch(() => undefined);
+        setPush(false);
+        return;
+      }
+      const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+      if (perm !== 'granted') {
+        toast('Notificările sunt blocate. Permite-le din setările browserului pentru acest site.', 'error');
+        return;
+      }
+      try { localStorage.setItem(NOTIF_KEY, '1'); } catch { /* stocare indisponibilă */ }
+      setNotif(true);
+      await subscribe();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const test = async () => {
+    const n = push ? await testPush().catch(() => null) : null;
+    if (n) toast(`Notificare trimisă de server pe ${n === 1 ? 'un dispozitiv' : `${n} dispozitive`}.`);
+    else void showNotification('Test notificare', 'Așa arată anunțul când e gata un print.', 'test');
+  };
+
+  return (
+    <Card>
+      <CardHeader title="Notificări" sub="când se termină un print" right={<Dot signal={notif ? (push ? 'ok' : 'warning') : 'neutral'} />} />
+      <div className="flex flex-col gap-3 p-4">
+        {!notificationsSupported() ? (
+          <p className="text-sm text-muted">Browserul acesta nu suportă notificări. Pe iPhone, instalează întâi aplicația pe ecranul principal.</p>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button icon={<Bell className="h-3.5 w-3.5" />} variant={notif ? 'ghost' : 'primary'} loading={busy} onClick={toggle}>
+              {notif ? 'Oprește notificările' : 'Pornește notificările'}
+            </Button>
+            {notif && push === false && (
+              <Button variant="primary" onClick={() => void subscribe()}>
+                Primește-le și cu aplicația închisă
+              </Button>
+            )}
+            {notif && (
+              <Button variant="ghost" onClick={() => void test()}>
+                Trimite un test
+              </Button>
+            )}
+          </div>
+        )}
+        <p className="text-xs text-muted">
+          {notif && push
+            ? 'Pe acest dispozitiv primești notificare când imprimanta termină un print (în cel mult 5 minute), chiar și cu aplicația închisă, plus avertizare când o rolă e pe terminate.'
+            : 'Pornește-le pe fiecare telefon / calculator pe care vrei să fii anunțat. Pe iPhone merg doar din aplicația instalată pe ecranul principal.'}
+        </p>
+      </div>
+    </Card>
+  );
+}
+
 /** Scăderea automată a filamentului după fiecare print Bambu (migrația 0006). */
 function AutoBambuCard() {
   const { settings, reload } = useData();
@@ -30,6 +120,13 @@ function AutoBambuCard() {
   const [busy, setBusy] = useState(false);
   const since = settings.auto_bambu_de_la;
   const on = !!since;
+  const cron = (() => {
+    try {
+      return localStorage.getItem(CRON_KEY);
+    } catch {
+      return null;
+    }
+  })();
 
   const toggle = async () => {
     setBusy(true);
@@ -73,8 +170,12 @@ function AutoBambuCard() {
               {on && <span className="text-xs text-muted">activă din {new Date(since!).toLocaleString('ro-RO', { dateStyle: 'medium', timeStyle: 'short' })}</span>}
             </div>
             <p className="text-xs text-muted">
-              Merge cât aplicația e deschisă, iar printurile terminate cât a fost închisă se scad când o deschizi (din ultimele 12 printuri). Pune fișierelor
-              din Bambu Studio un nume asemănător cu titlul comenzii ca să fie recunoscute.
+              {cron === 'ok'
+                ? 'Rulează pe server la fiecare 5 minute: merge și cu aplicația închisă și telefonul blocat.'
+                : cron
+                  ? `Pe server nu a putut fi programat (${cron.slice(0, 120)}). Merge doar cât aplicația e deschisă; printurile terminate între timp se scad când o deschizi.`
+                  : 'Merge cât aplicația e deschisă. Ca să meargă și cu aplicația închisă, pune în Supabase funcția nouă și migrația 0007 (README, secțiunea 12).'}{' '}
+              Pune fișierelor din Bambu Studio un nume asemănător cu titlul comenzii ca să fie recunoscute.
             </p>
           </>
         )}
@@ -215,47 +316,7 @@ export default function SettingsPage() {
             </div>
           </Card>
 
-          <Card>
-            <CardHeader title="Notificări" sub="când printul ar trebui să fie gata" right={<Dot signal={notif ? 'ok' : 'neutral'} />} />
-            <div className="flex flex-col gap-3 p-4">
-              {!notificationsSupported() ? (
-                <p className="text-sm text-muted">Browserul acesta nu suportă notificări. Pe iPhone, instalează întâi aplicația pe ecranul principal.</p>
-              ) : (
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    icon={<Bell className="h-3.5 w-3.5" />}
-                    variant={notif ? 'ghost' : 'primary'}
-                    onClick={async () => {
-                      if (notif) {
-                        try { localStorage.setItem(NOTIF_KEY, '0'); } catch { /* stocare indisponibilă */ }
-                        setNotif(false);
-                        return;
-                      }
-                      const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
-                      if (perm !== 'granted') {
-                        toast('Notificările sunt blocate. Permite-le din setările browserului pentru acest site.', 'error');
-                        return;
-                      }
-                      try { localStorage.setItem(NOTIF_KEY, '1'); } catch { /* stocare indisponibilă */ }
-                      setNotif(true);
-                      toast('Notificările sunt pornite pe acest dispozitiv.');
-                    }}
-                  >
-                    {notif ? 'Oprește notificările' : 'Pornește notificările'}
-                  </Button>
-                  {notif && (
-                    <Button variant="ghost" onClick={() => showNotification('Test notificare', 'Așa arată anunțul când e gata un print.', 'test')}>
-                      Trimite un test
-                    </Button>
-                  )}
-                </div>
-              )}
-              <p className="text-xs text-muted">
-                Anunțul apare la ora estimată de final cât timp aplicația e deschisă (și în fundal, pe calculator sau Android). Pentru o alarmă sigură pe telefon,
-                apasă „Alarmă în calendar la final” în comanda care se printează.
-              </p>
-            </div>
-          </Card>
+          <NotificationsCard notif={notif} setNotif={setNotif} />
 
           <AutoBambuCard />
 

@@ -89,12 +89,25 @@ export interface BambuReply {
   pas?: 'cod' | 'tfa';
   tfaKey?: string;
   mesaj?: string;
+  /** action „sync”: ce s-a întâmplat (print terminat, comandă pornită, rolă pe terminate) */
+  evenimente?: { text: string; tip: 'ok' | 'info' | 'error' }[];
+  /** câte notificări push au plecat */
+  push?: number;
+  /** migrațiile 0006 / 0007 nu au fost rulate */
+  fara_migratie?: boolean;
+  /** action „push_key”: cheia publică VAPID */
+  cheie?: string;
+  /** action „sync”: cron-ul de pe server (la 5 minute) e programat */
+  cron?: boolean;
+  cron_eroare?: string | null;
+  /** action „push_test” */
+  trimise?: number;
 }
 
 /** Numele funcției din Supabase → Edge Functions (Supabase i-a dat automat „swift-responder”). */
 export const BAMBU_FUNCTION = 'swift-responder';
 
-export async function callBambu(action: 'live' | 'cont' | 'login' | 'logout', extra: Record<string, unknown> = {}): Promise<BambuReply> {
+export async function callBambu(action: 'live' | 'cont' | 'login' | 'logout' | 'sync' | 'push_key' | 'push_test', extra: Record<string, unknown> = {}): Promise<BambuReply> {
   const { data, error } = await supabase.functions.invoke(BAMBU_FUNCTION, { body: { action, ...extra } });
   if (!error) return data as BambuReply;
   const ctx = (error as { context?: Response }).context;

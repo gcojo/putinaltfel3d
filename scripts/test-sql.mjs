@@ -211,4 +211,29 @@ await as(B, async () => {
   assert.equal((await db.query(`select order_id from bambu_prints where task_id='x'`)).rows[0].order_id, null);
 });
 console.log('✓ 0006: print Bambu terminat -> finalizare + grame reale, o singură dată, print fără comandă, RLS');
+
+await db.exec(read('supabase/migrations/0007_notificari.sql'));
+await db.exec(read('supabase/migrations/0007_notificari.sql')); // idempotentă
+assert.equal((await db.query(`select length(valoare #>> '{}')::int n from app_secrets where cheie='cron'`)).rows[0].n, 64);
+await as(A, async () => {
+  await assert.rejects(db.query(`select * from app_secrets`), 'site-ul citește secretele');
+  await assert.rejects(db.query(`select bambu_print_record('${B}', 'z', 'z', now(), null, '[]'::jsonb)`), 'site-ul scrie pentru alt user');
+  // varianta din site merge în continuare, pentru userul logat
+  const o = (await db.query(`insert into orders (titlu, material, culoare, grame_filament, durata_print_ore, status)
+    values ('Srv', 'PLA', 'Srv', 50, 1, 'se_printeaza') returning id`)).rows[0].id;
+  const r = await db.query(`select bambu_print_done('s1', 'Srv', now(), $1, '[{"material":"PLA","culoare":"Srv","grame":40}]'::jsonb) ok`, [o]);
+  assert.equal(r.rows[0].ok, true);
+  const g = (await db.query(`select sum(grame)::float g, min(user_id::text) u from filament_moves where culoare='Srv'`)).rows[0];
+  assert.deepEqual(g, { g: -40, u: A });
+  assert.equal((await db.query(`select status from orders where id=$1`, [o])).rows[0].status, 'finalizata');
+  await db.query(`insert into push_subscriptions (endpoint, p256dh, auth) values ('https://push.test/1', 'k', 'a')`);
+});
+await as(B, async () => {
+  assert.equal((await db.query(`select count(*)::int n from push_subscriptions`)).rows[0].n, 0, 'B vede abonamentele lui A');
+});
+// ce face funcția (cheia de serviciu): scrie pentru userul dat
+const srv = await db.query(`select bambu_print_record('${A}', 's2', 'Cub', now(), null, '[{"material":"PLA","culoare":"Srv","grame":5}]'::jsonb) ok`);
+assert.equal(srv.rows[0].ok, true);
+assert.equal((await db.query(`select sum(grame)::float g from filament_moves where culoare='Srv'`)).rows[0].g, -45);
+console.log('✓ 0007: secrete ascunse, scriere pe server pentru user, abonamente push cu RLS');
 console.log('\nToate testele SQL au trecut.');

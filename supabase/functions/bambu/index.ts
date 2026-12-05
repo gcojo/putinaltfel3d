@@ -9,6 +9,9 @@
 //               tokenul se salvează în tabelul bambu_cont, pe care site-ul NU îl poate citi.
 //   • live    – ia starea imprimantei: API-ul Bambu (online, ultimul print) + MQTT (procent, timp rămas, strat).
 //   • logout  – șterge tokenul.
+//   • sync    – automatizări: print terminat -> filamentul se scade din stoc, comanda se finalizează, notificare pe telefon.
+//               Rulează și singură la 5 minute (cron programat automat), deci merge și cu aplicația închisă.
+//   • push_key / push_test – notificările push (cheile se creează singure în baza de date).
 // Funcția doar CITEȘTE. Singurul mesaj trimis imprimantei e „pushall” (cere starea completă),
 // exact ce face și aplicația Bambu Handy când o deschizi.
 // Fără importuri externe: merge lipită direct în editorul din Supabase.
@@ -407,6 +410,298 @@ export function buildHistory(list: Task[]): Lucrare[] {
   });
 }
 
+// ------------------------------------------------------------------ automatizări: ce comandă e un print, ce se scade din stoc
+// (folosite și de site, din src/lib/autoBambu.ts)
+
+/** Codul Bambu pentru „print terminat cu succes”. */
+export const BAMBU_DONE = 2;
+
+export interface Comp {
+  material: string;
+  culoare: string | null;
+  grame: number;
+}
+
+/** Câmpurile unei comenzi de care au nevoie automatizările. */
+export interface OrderLike {
+  id: number;
+  titlu: string;
+  status: string;
+  material: string;
+  culoare: string | null;
+  grame_filament: number;
+  durata_print_ore: number;
+  data_start: string | null;
+  data_finalizare: string | null;
+  pozitie_in_coada: number | null;
+  componente?: Comp[] | null;
+}
+
+export interface StockLike {
+  material: string;
+  culoare: string | null;
+  grame: number;
+}
+
+const strip = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/\.(gcode|3mf)$/i, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+
+/** Cuvintele care nu spun nimic despre model (din numele fișierelor). */
+const NOISE = new Set(['plate', 'placa', 'print', 'model', 'copy', 'final', 'v1', 'v2', 'v3', 'pla', 'petg', 'tpu', 'abs', 'asa', 'x', 'buc']);
+const words = (s: string) => strip(s).split(' ').filter((w) => w.length > 1 && !NOISE.has(w) && !/^\d+$/.test(w));
+
+/** Numele printului (fișierul din Bambu) se potrivește cu titlul comenzii? */
+export function titleMatches(fisier: string | null | undefined, titlu: string | null | undefined): boolean {
+  if (!fisier || !titlu) return false;
+  const a = words(fisier);
+  const b = words(titlu);
+  if (!a.length || !b.length) return false;
+  const ja = a.join(' ');
+  const jb = b.join(' ');
+  if (ja.length >= 4 && jb.length >= 4 && (ja.includes(jb) || jb.includes(ja))) return true;
+  const sa = new Set(a);
+  const common = b.filter((w) => sa.has(w)).length;
+  return common / Math.min(a.length, b.length) >= 0.6 && common / Math.max(a.length, b.length) >= 0.5;
+}
+
+const NAMED: [string, number, number, number][] = [
+  ['Alb', 255, 255, 255],
+  ['Negru', 0, 0, 0],
+  ['Gri', 128, 128, 128],
+  ['Argintiu', 192, 192, 192],
+  ['Roșu', 200, 30, 40],
+  ['Portocaliu', 255, 130, 0],
+  ['Galben', 250, 220, 0],
+  ['Verde', 0, 160, 60],
+  ['Albastru', 0, 80, 200],
+  ['Bleu', 100, 180, 240],
+  ['Mov', 130, 50, 170],
+  ['Roz', 245, 140, 180],
+  ['Maro', 110, 70, 40],
+  ['Bej', 225, 200, 160],
+  ['Auriu', 210, 170, 60],
+];
+
+/** „#FF0000” -> „Roșu” (cea mai apropiată culoare cu nume). */
+export function colorName(hex: string | null | undefined): string | null {
+  const m = /^#?([0-9a-f]{6})/i.exec(hex ?? '');
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  let best = NAMED[0];
+  let bestD = Infinity;
+  for (const c of NAMED) {
+    // distanță „redmean”: mai aproape de cum vede ochiul
+    const rm = (r + c[1]) / 2;
+    const d = (2 + rm / 256) * (r - c[1]) ** 2 + 4 * (g - c[2]) ** 2 + (2 + (255 - rm) / 256) * (b - c[3]) ** 2;
+    if (d < bestD) {
+      bestD = d;
+      best = c;
+    }
+  }
+  return best[0];
+}
+
+/** Rola din stoc pentru un filament Bambu (material + culoare hex). */
+export function resolveFilament(stock: StockLike[], material: string | null, hex: string | null): { material: string; culoare: string | null } {
+  const mat = (material ?? '').trim() || 'PLA';
+  const name = colorName(hex);
+  const same = stock.filter((s) => strip(s.material) === strip(mat));
+  // material „PLA Basic”, „PLA Matte” -> PLA din stoc
+  const loose = same.length ? same : stock.filter((s) => strip(mat).split(' ')[0] === strip(s.material).split(' ')[0]);
+  const useMat = loose[0]?.material ?? mat;
+  if (name) {
+    const hit = loose.find((s) => s.culoare && strip(s.culoare).split(' ').includes(strip(name)));
+    if (hit) return { material: hit.material, culoare: hit.culoare };
+  }
+  // o singură rolă din materialul ăsta: e sigur ea
+  if (loose.length === 1) return { material: loose[0].material, culoare: loose[0].culoare };
+  return { material: useMat, culoare: name };
+}
+
+/** Componentele unei comenzi: lista multicoloră sau materialul unic. */
+export function componentsOf(o: OrderLike): Comp[] {
+  if (o.componente && o.componente.length) return o.componente;
+  return Number(o.grame_filament) > 0 ? [{ material: o.material, culoare: o.culoare, grame: Number(o.grame_filament) }] : [];
+}
+
+/** Stocul pe material + culoare, din mișcări. */
+export function stockFromMoves(moves: { material: string; culoare: string | null; grame: number }[]): (StockLike & { key: string })[] {
+  const map = new Map<string, StockLike & { key: string }>();
+  for (const m of moves) {
+    const key = `${m.material.trim()}|${(m.culoare ?? '').trim().toLowerCase()}`;
+    const it = map.get(key) ?? { key, material: m.material, culoare: m.culoare, grame: 0 };
+    it.grame = Math.round((it.grame + Number(m.grame)) * 100) / 100;
+    map.set(key, it);
+  }
+  return [...map.values()];
+}
+
+export interface PrintPlan<O extends OrderLike> {
+  order: O | null;
+  filamente: Comp[];
+}
+
+const ms = (s: string | null | undefined) => (s ? new Date(s).getTime() : NaN);
+const HOUR = 3_600_000;
+
+/** Comanda căreia îi aparține un print terminat (sau null = print fără comandă). */
+export function findOrderFor<O extends OrderLike>(p: Lucrare, orders: O[], linked: Set<number>): O | null {
+  const end = ms(p.sfarsit);
+  const start = ms(p.inceput);
+  const free = orders.filter((o) => !linked.has(o.id));
+
+  // 1. comanda marcată „Se printează”, pornită înainte să se termine printul
+  const printing = free.filter((o) => o.status === 'se_printeaza' && !(ms(o.data_start) > end));
+  const byTitle = printing.find((o) => titleMatches(p.titlu, o.titlu));
+  if (byTitle) return byTitle;
+  if (printing.length === 1) {
+    const o = printing[0];
+    // un print scurt de test nu „termină” o comandă lungă
+    const realH = (p.minute ?? (end - start) / 60000) / 60;
+    const anotherMatches = free.some((x) => x.id !== o.id && x.status === 'in_coada' && titleMatches(p.titlu, x.titlu));
+    if (!anotherMatches && (!(o.durata_print_ore > 0) || !Number.isFinite(realH) || realH >= o.durata_print_ore * 0.4)) return o;
+  }
+
+  // 2. comandă finalizată manual chiar atunci: corectăm consumul cu gramele reale
+  const done = free.filter((o) => (o.status === 'finalizata' || o.status === 'livrata') && Math.abs(ms(o.data_finalizare) - end) <= 6 * HOUR);
+  const doneTitle = done.find((o) => titleMatches(p.titlu, o.titlu));
+  if (doneTitle) return doneTitle;
+  const doneClose = done.filter((o) => Math.abs(ms(o.data_finalizare) - end) <= 1.5 * HOUR);
+  if (doneClose.length === 1) return doneClose[0];
+
+  // 3. comandă din coadă cu același nume (n-ai apucat să o pornești din aplicație)
+  return free.find((o) => (o.status === 'in_coada' || o.status === 'noua') && titleMatches(p.titlu, o.titlu)) ?? null;
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+function mergeComps(list: Comp[]): Comp[] {
+  const m = new Map<string, Comp>();
+  for (const c of list) {
+    const k = `${c.material}|${(c.culoare ?? '').toLowerCase()}`;
+    const prev = m.get(k);
+    m.set(k, prev ? { ...prev, grame: round2(Number(prev.grame) + Number(c.grame)) } : c);
+  }
+  return [...m.values()];
+}
+
+/** Ce se scade din stoc pentru un print terminat. */
+export function planPrint<O extends OrderLike>(p: Lucrare, orders: O[], stock: StockLike[], linked: Set<number>): PrintPlan<O> {
+  const order = findOrderFor(p, orders, linked);
+  const fromBambu = p.filamente
+    .filter((f) => (f.greutate_g ?? 0) > 0)
+    .map((f) => ({ ...resolveFilament(stock, f.material, f.culoare), grame: round2(f.greutate_g!) }));
+  const real = fromBambu.length ? fromBambu.reduce((a, f) => a + f.grame, 0) : p.greutate_g ?? 0;
+
+  if (order) {
+    const comps = componentsOf(order);
+    const est = comps.reduce((a, c) => a + Number(c.grame), 0);
+    // materialele/culorile comenzii (cum le-ai scris tu), cu gramele reale ale imprimantei
+    if (comps.length && est > 0 && real > 0) {
+      return { order, filamente: comps.map((c) => ({ material: c.material, culoare: c.culoare, grame: round2((Number(c.grame) / est) * real) })) };
+    }
+    if (!comps.length && real > 0 && !fromBambu.length) return { order, filamente: [{ material: order.material, culoare: order.culoare, grame: round2(real) }] };
+    return { order, filamente: fromBambu };
+  }
+  if (fromBambu.length) return { order: null, filamente: mergeComps(fromBambu) };
+  // Bambu n-a trimis materialul: dacă ai un singur fel de filament în stoc, e acela
+  if (real > 0 && stock.length === 1) return { order: null, filamente: [{ material: stock[0].material, culoare: stock[0].culoare, grame: round2(real) }] };
+  return { order: null, filamente: [] };
+}
+
+/** Printurile din istoric de procesat: terminate cu succes, după pornirea automatizării, neprocesate. */
+export function pendingPrints(history: Lucrare[], since: string | null | undefined, done: Set<string>, now = Date.now()): Lucrare[] {
+  if (!since) return [];
+  const from = ms(since);
+  return history
+    .filter((p) => p.stare === BAMBU_DONE && p.sfarsit && ms(p.sfarsit) > from && ms(p.sfarsit) <= now + 60_000 && !done.has(p.id))
+    .sort((a, b) => ms(a.sfarsit) - ms(b.sfarsit));
+}
+
+/**
+ * Comanda din coadă care se potrivește cu ce a pornit imprimanta: doar dacă nimic nu e „Se printează”
+ * și comanda n-a mai fost pornită (dacă ai dat-o înapoi în coadă, nu o mai pornim singuri).
+ */
+export function orderToStart<O extends OrderLike>(fisier: string | null | undefined, orders: O[]): O | null {
+  if (!fisier || orders.some((o) => o.status === 'se_printeaza')) return null;
+  const hits = orders.filter((o) => o.status === 'in_coada' && !o.data_start && titleMatches(fisier, o.titlu));
+  if (!hits.length) return null;
+  return hits.sort((a, b) => (a.pozitie_in_coada ?? 1e9) - (b.pozitie_in_coada ?? 1e9))[0];
+}
+
+/** Text scurt: „80 g PLA Alb + 20 g PLA Negru”. */
+export function describeComps(list: Comp[]): string {
+  return list.map((f) => `${Math.round(Number(f.grame) * 10) / 10} g ${f.material}${f.culoare ? ` ${f.culoare}` : ''}`).join(' + ');
+}
+
+// ------------------------------------------------------------------ notificări push (Web Push, fără biblioteci)
+
+const b64u = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+export const fromB64u = (s: string): Uint8Array => {
+  const p = s.replace(/-/g, '+').replace(/_/g, '/');
+  const bin = atob(p + '='.repeat((4 - (p.length % 4)) % 4));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+};
+const concat = (...parts: Uint8Array[]) => {
+  const out = new Uint8Array(parts.reduce((a, p) => a + p.length, 0));
+  let o = 0;
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.length;
+  }
+  return out;
+};
+
+/** Uint8Array -> BufferSource (pentru tipurile WebCrypto din TypeScript nou). */
+const buf = (u: Uint8Array) => u as unknown as BufferSource;
+
+export async function hkdf(salt: Uint8Array, ikm: Uint8Array, info: Uint8Array, bytes: number): Promise<Uint8Array> {
+  const key = await crypto.subtle.importKey('raw', buf(ikm), 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: buf(salt), info: buf(info) }, key, bytes * 8));
+}
+
+/** Criptează mesajul pentru un abonament (RFC 8291, aes128gcm). */
+export async function encryptPush(payload: Uint8Array, p256dh: string, authSecret: string): Promise<Uint8Array> {
+  const uaPub = fromB64u(p256dh);
+  const auth = fromB64u(authSecret);
+  const eph = (await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'])) as CryptoKeyPair;
+  const asPub = new Uint8Array(await crypto.subtle.exportKey('raw', eph.publicKey));
+  const uaKey = await crypto.subtle.importKey('raw', buf(uaPub), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: uaKey }, eph.privateKey, 256));
+  const ikm = await hkdf(auth, shared, concat(enc.encode('WebPush: info\0'), uaPub, asPub), 32);
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const cek = await hkdf(salt, ikm, enc.encode('Content-Encoding: aes128gcm\0'), 16);
+  const nonce = await hkdf(salt, ikm, enc.encode('Content-Encoding: nonce\0'), 12);
+  const key = await crypto.subtle.importKey('raw', buf(cek), 'AES-GCM', false, ['encrypt']);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: buf(nonce) }, key, buf(concat(payload, new Uint8Array([2])))));
+  const header = new Uint8Array(21 + asPub.length);
+  header.set(salt, 0);
+  new DataView(header.buffer).setUint32(16, 4096);
+  header[20] = asPub.length;
+  header.set(asPub, 21);
+  return concat(header, ct);
+}
+
+/** Semnătura VAPID (JWT ES256) cu care serviciul de push recunoaște serverul. */
+export async function vapidJwt(endpoint: string, key: CryptoKey, now = Date.now()): Promise<string> {
+  const head = b64u(enc.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
+  const body = b64u(enc.encode(JSON.stringify({ aud: new URL(endpoint).origin, exp: Math.floor(now / 1000) + 12 * 3600, sub: 'mailto:notificari@putinaltfel3d.app' })));
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, enc.encode(`${head}.${body}`)));
+  return `${head}.${body}.${b64u(sig)}`;
+}
+
+export async function newVapidKeys(): Promise<{ jwk: JsonWebKey; pub: string }> {
+  const k = (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])) as CryptoKeyPair;
+  return { jwk: await crypto.subtle.exportKey('jwk', k.privateKey), pub: b64u(new Uint8Array(await crypto.subtle.exportKey('raw', k.publicKey))) };
+}
+
 // ------------------------------------------------------------------ API Bambu (HTTP)
 
 async function bambu(path: string, opts: { token?: string; body?: unknown } = {}): Promise<{ status: number; json: Record<string, unknown> }> {
@@ -726,14 +1021,208 @@ async function live(userId: string, istoric = false): Promise<Out> {
   };
 }
 
+// ------------------------------------------------------------------ automatizări pe server (merg și cu aplicația închisă)
+
+class NoMigration extends Error {}
+
+/** Cerere către baza de date cu cheia de serviciu (orice tabel). */
+async function rest(method: string, path: string, body?: unknown, prefer?: string): Promise<unknown> {
+  const res = await fetch(`${env('SUPABASE_URL')}/rest/v1/${path}`, {
+    method,
+    headers: { ...serviceHeaders(), ...(prefer ? { Prefer: prefer } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    if (text.includes('PGRST205') || text.includes('PGRST202') || text.includes('does not exist') || res.status === 404) throw new NoMigration(text.slice(0, 200));
+    throw new Error(`Baza de date: ${text.slice(0, 200)}`);
+  }
+  return text ? JSON.parse(text) : null;
+}
+
+async function secret(name: string): Promise<unknown> {
+  const rows = (await rest('GET', `app_secrets?cheie=eq.${name}&select=valoare`)) as { valoare: unknown }[];
+  return rows[0]?.valoare ?? null;
+}
+
+let vapidCache: { pub: string; key: CryptoKey } | null = null;
+
+/** Cheile VAPID: create o singură dată și ținute în baza de date (site-ul nu le poate citi). */
+async function vapid(): Promise<{ pub: string; key: CryptoKey }> {
+  if (vapidCache) return vapidCache;
+  let v = (await secret('vapid')) as { jwk: JsonWebKey; pub: string } | null;
+  if (!v) {
+    await rest('POST', 'app_secrets', { cheie: 'vapid', valoare: await newVapidKeys() }, 'resolution=ignore-duplicates');
+    v = (await secret('vapid')) as { jwk: JsonWebKey; pub: string };
+  }
+  const key = await crypto.subtle.importKey('jwk', { ...v.jwk, key_ops: ['sign'] }, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  vapidCache = { pub: v.pub, key };
+  return vapidCache;
+}
+
+/** Trimite o notificare pe toate dispozitivele abonate ale userului. Întoarce câte au primit-o. */
+async function sendPush(userId: string, title: string, body: string, tag: string, url = './'): Promise<number> {
+  const subs = (await rest('GET', `push_subscriptions?user_id=eq.${userId}&select=id,endpoint,p256dh,auth`)) as { id: number; endpoint: string; p256dh: string; auth: string }[];
+  if (!subs.length) return 0;
+  const { pub, key } = await vapid();
+  const payload = enc.encode(JSON.stringify({ title, body, tag, url }));
+  let sent = 0;
+  for (const s of subs) {
+    try {
+      const res = await fetch(s.endpoint, {
+        method: 'POST',
+        headers: {
+          Authorization: `vapid t=${await vapidJwt(s.endpoint, key)}, k=${pub}`,
+          'Content-Encoding': 'aes128gcm',
+          'Content-Type': 'application/octet-stream',
+          TTL: '86400',
+          Urgency: 'high',
+        },
+        body: buf(await encryptPush(payload, s.p256dh, s.auth)),
+      });
+      if (res.ok) sent++;
+      // abonament expirat (aplicație dezinstalată, notificări oprite): îl ștergem
+      else if (res.status === 404 || res.status === 410) await rest('DELETE', `push_subscriptions?id=eq.${s.id}`);
+    } catch {
+      /* dispozitivul nu răspunde: încercăm la următorul mesaj */
+    }
+  }
+  return sent;
+}
+
+interface Eveniment {
+  text: string;
+  tip: 'ok' | 'info' | 'error';
+}
+
+const LOW_STOCK_G = 150;
+const ORDER_FIELDS = 'id,titlu,status,material,culoare,grame_filament,durata_print_ore,data_start,data_finalizare,pozitie_in_coada,componente';
+
+/** Tot ce e automat pentru un user: pornire comandă, print terminat -> stoc + finalizare + notificări. */
+export async function syncUser(userId: string): Promise<{ evenimente: Eveniment[]; push: number }> {
+  const out: Eveniment[] = [];
+  let push = 0;
+  const settings = (await rest('GET', `settings?user_id=eq.${userId}&select=auto_bambu_de_la`)) as { auto_bambu_de_la: string | null }[];
+  const since = settings[0]?.auto_bambu_de_la;
+  if (!since) return { evenimente: out, push };
+  const acc = await getAccount(userId);
+  if (!acc?.serial) return { evenimente: out, push };
+
+  const [devs, recent] = await Promise.all([devices(acc.token), tasks(acc.token, acc.serial, 15)]);
+  if (devs.status === 401) return { evenimente: out, push };
+  const hist = buildHistory(recent);
+  const known = (await rest('GET', `bambu_prints?user_id=eq.${userId}&select=task_id,order_id&order=id.desc&limit=500`)) as { task_id: string; order_id: number | null }[];
+  const todo = pendingPrints(hist, since, new Set(known.map((k) => k.task_id)));
+  const dev = devs.list.find((d) => d.dev_id === acc.serial);
+  const running = /RUNNING|PREPARE|SLICING/i.test(dev?.print_status ?? '') && hist[0] && !hist[0].sfarsit ? hist[0].titlu : null;
+  if (!todo.length && !running) return { evenimente: out, push };
+
+  let orders = (await rest('GET', `orders?user_id=eq.${userId}&select=${ORDER_FIELDS}&order=id.desc&limit=400`)) as OrderLike[];
+
+  // imprimanta a pornit un fișier cu numele unei comenzi din coadă -> „Se printează”
+  const start = orderToStart(running, orders);
+  if (start) {
+    await rest('PATCH', `orders?id=eq.${start.id}&user_id=eq.${userId}`, { status: 'se_printeaza' });
+    orders = orders.map((o) => (o.id === start.id ? { ...o, status: 'se_printeaza', data_start: new Date().toISOString() } : o));
+    out.push({ text: `Imprimanta a pornit „${running}” → #${start.id} e acum „Se printează”.`, tip: 'info' });
+  }
+  if (!todo.length) return { evenimente: out, push };
+
+  const moves = (await rest('GET', `filament_moves?user_id=eq.${userId}&select=material,culoare,grame`)) as StockLike[];
+  const stock = stockFromMoves(moves);
+  const linked = new Set(known.map((k) => k.order_id).filter((x): x is number => x != null));
+  const touched = new Set<string>();
+  for (const p of todo) {
+    const plan = planPrint(p, orders, stock, linked);
+    const ok = await rest('POST', 'rpc/bambu_print_record', {
+      p_user: userId, p_task: p.id, p_titlu: p.titlu, p_sfarsit: p.sfarsit, p_order: plan.order?.id ?? null, p_filamente: plan.filamente,
+    });
+    if (ok !== true) continue;
+    if (plan.order) {
+      linked.add(plan.order.id);
+      orders = orders.map((o) => (o.id === plan.order!.id && o.status !== 'livrata' ? { ...o, status: 'finalizata' } : o));
+    }
+    plan.filamente.forEach((f) => touched.add(`${f.material.trim()}|${(f.culoare ?? '').trim().toLowerCase()}`));
+    const what = describeComps(plan.filamente);
+    const text = plan.order
+      ? `#${plan.order.id} „${plan.order.titlu}” e gata și marcată finalizată${what ? ` · scăzut ${what}` : ''}.`
+      : what
+        ? `„${p.titlu}” e gata · scăzut ${what} din stoc.`
+        : `„${p.titlu}” e gata · Bambu n-a trimis gramele, nu s-a scăzut nimic.`;
+    out.push({ text: `Print terminat: ${text}`, tip: 'ok' });
+    push += await sendPush(userId, 'Print terminat ✔', text, `bambu-${p.id}`, plan.order ? './comenzi' : './filament');
+  }
+
+  // rolă pe terminate după scădere
+  const after = stockFromMoves((await rest('GET', `filament_moves?user_id=eq.${userId}&select=material,culoare,grame`)) as StockLike[]);
+  for (const it of after) {
+    if (!touched.has(it.key) || it.grame >= LOW_STOCK_G) continue;
+    const name = `${it.material}${it.culoare ? ` ${it.culoare}` : ''}`;
+    const text = it.grame <= 0 ? `${name}: rola s-a terminat. Adaugă o rolă nouă în stoc.` : `${name}: mai ai doar ${Math.round(it.grame)} g.`;
+    out.push({ text, tip: 'error' });
+    push += await sendPush(userId, 'Filament pe terminate', text, `stoc-${it.key}`, './filament');
+  }
+  return { evenimente: out, push };
+}
+
+/** Cron-ul din baza de date: la 5 minute, pentru toate conturile conectate. */
+async function runCron(): Promise<Out> {
+  const accounts = (await db('GET', '?select=user_id')) as { user_id: string }[];
+  let n = 0;
+  for (const a of accounts) {
+    try {
+      n += (await syncUser(a.user_id)).evenimente.length;
+    } catch {
+      /* un cont cu probleme nu le oprește pe celelalte */
+    }
+  }
+  return { ok: true, conturi: accounts.length, evenimente: n };
+}
+
+let cronReady = false;
+
+/** Programează (o singură dată) cron-ul care cheamă funcția la 5 minute. */
+async function ensureCron(req: Request): Promise<string | null> {
+  if (cronReady) return null;
+  const name = new URL(req.url).pathname.split('/').filter(Boolean).pop() || 'swift-responder';
+  const anon = env('SUPABASE_ANON_KEY');
+  const service = env('SUPABASE_SERVICE_ROLE_KEY');
+  const key = anon.startsWith('eyJ') ? anon : service.startsWith('eyJ') ? service : anon;
+  try {
+    await rest('POST', 'rpc/bambu_cron_setup', { p_url: `${env('SUPABASE_URL')}/functions/v1/${name}`, p_key: key });
+    cronReady = true;
+    return null;
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+}
+
 export async function handler(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   const reply = (body: Out, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
   try {
+    // cron-ul din baza de date (la 5 minute): se recunoaște după parola generată de migrația 0007
+    const cron = req.headers.get('x-cron-secret');
+    if (cron) {
+      const ok = cron === (await secret('cron'));
+      return ok ? reply(await runCron()) : reply({ ok: false, eroare: 'Parolă cron greșită.' }, 401);
+    }
     const userId = await currentUser(req);
     if (!userId) return reply({ ok: false, eroare: 'Sesiunea a expirat. Autentifică-te din nou.' }, 401);
     const p = await req.json().catch(() => ({}));
     switch (p.action) {
+      case 'sync': {
+        const cronErr = await ensureCron(req);
+        return reply({ ok: true, ...(await syncUser(userId)), cron: cronReady, cron_eroare: cronErr });
+      }
+      case 'push_key': {
+        await ensureCron(req);
+        return reply({ ok: true, cheie: (await vapid()).pub });
+      }
+      case 'push_test': {
+        const n = await sendPush(userId, 'Test notificare', 'Așa vei fi anunțat când se termină un print. 🖨️', 'test');
+        return reply({ ok: true, trimise: n });
+      }
       case 'live':
         return reply(await live(userId, p.istoric === true));
       case 'cont': {
@@ -754,6 +1243,7 @@ export async function handler(req: Request): Promise<Response> {
     }
   } catch (e) {
     if (e instanceof NoTable) return reply({ ok: false, fara_tabel: true, eroare: 'Lipsește tabelul bambu_cont: rulează migrația 0005_bambu.sql în Supabase.' });
+    if (e instanceof NoMigration) return reply({ ok: false, fara_migratie: true, eroare: 'Rulează în Supabase migrațiile 0006_automatizari.sql și 0007_notificari.sql.' });
     return reply({ ok: false, eroare: e instanceof Error ? e.message : 'Eroare neașteptată.' });
   }
 }
