@@ -22,7 +22,6 @@ Totul în română, cu sume în RON, instalabil pe telefon ca aplicație (PWA).
 10. [Întrebări frecvente și probleme](#10-întrebări-frecvente-și-probleme)
 11. [Pentru dezvoltare](#11-pentru-dezvoltare)
 12. [Imprimanta live (Bambu Lab)](#12-imprimanta-live-bambu-lab)
-13. [Asistentul AI](#13-asistentul-ai)
 
 ---
 
@@ -319,8 +318,6 @@ npm run test:sql   # rulează migrațiile + seed-ul pe un Postgres local (PGlite
 supabase/
   migrations/0001_schema.sql   tabele, triggere (cost, istoric, încasări), RLS
   migrations/0002_storage.sql  bucket privat pentru poze
-  functions/bambu/             imprimanta live + automatizări (funcția „swift-responder”)
-  functions/asistent/          asistentul AI (Claude) cu uneltele lui
   seed.sql                     date de test
 src/
   types/db.ts                  tipuri TypeScript pentru toate tabelele
@@ -334,7 +331,6 @@ src/
     dashboard/                 printer board, warning card, grafice
     queue/                     timeline-ul cozii
     clients/                   formular client
-    assistant/                 chat-ul cu asistentul AI
   pages/                       Dashboard, Comenzi, Coadă, Clienți, Client, Statistici, Setări, Login
 tailwind.config.ts             design tokens: culori, tipografie, spațieri, animații
 ```
@@ -407,30 +403,3 @@ Ce se întâmplă singur, de atunci:
 
 > Dacă în Setări scrie că cron-ul nu a putut fi programat: Supabase → **Database → Extensions** → pornește `pg_cron` și `pg_net`, apoi rulează din nou `0007_notificari.sql` și redeschide aplicația.
 
-## 13. Asistentul AI
-
-Butonul **✦ Asistent** (în meniul din stânga, sus în dreapta pe telefon, sau tasta **A**) deschide un chat în care îi spui ce să facă, cu cuvintele tale:
-
-- *„La comanda pentru vază am pus filament roz în loc de negru”* → caută comanda și îi schimbă culoarea. Dacă era deja finalizată, mută și consumul din stoc de pe negru pe roz.
-- *„Cât ar costa să vând un suport de telefon de 45 g în PETG, cu o oră de proiectare?”* → calculează din setările tale (preț filament, adaos, tarif de proiectare) și îți explică prețul.
-- *„Am cumpărat o rolă de 1 kg PLA alb”*, *„Mihai a plătit 50 de lei pe transfer pentru comanda 14”*, *„Ce am în coadă săptămâna asta?”*, *„PLA-ul costă acum 90 lei/kg”*.
-
-Modifică direct, fără să mai întrebe, și îți scrie sub răspuns ce a schimbat. Dacă nu e clar despre ce comandă e vorba, te întreabă. **Nu șterge nimic.** Fiecare schimbare de comandă apare și în istoricul comenzii. Pe telefon poți și dicta (butonul cu microfon).
-
-Folosește modelul Claude de la Anthropic, prin funcția de server `asistent`. Cheia stă doar în Supabase, nu ajunge în site.
-
-### Instalare (o singură dată)
-
-1. Fă-ți cont pe [console.anthropic.com](https://console.anthropic.com), adaugă credit (**Billing**) și creează o cheie: **API Keys → Create Key**. Copiaz-o (începe cu `sk-ant-`).
-2. Supabase → **Edge Functions → Secrets** → **Add new secret**: numele `ANTHROPIC_API_KEY`, valoarea = cheia de la pasul 1 → **Save**.
-3. Supabase → **Edge Functions → Deploy a new function → Via Editor**. Numele funcției: `asistent` (dacă Supabase îi dă alt nume, schimbă-l și în `src/lib/asistent.ts`, `ASISTENT_FUNCTION`).
-4. Șterge codul de exemplu, lipește **tot** conținutul fișierului `supabase/functions/asistent/index.ts` și apasă **Deploy function**. Lasă **Verify JWT** pornit.
-
-Gata: deschide aplicația și apasă ✦.
-
-**Bine de știut**
-
-- Asistentul lucrează cu contul cu care ești logat: vede și modifică doar datele tale, cu aceleași reguli ca site-ul.
-- Costă puțin, plătit din creditul Anthropic: de obicei între 2 și 15 cenți (de dolar) pe mesaj, mai mult când caută prin multe comenzi. Poți pune o limită lunară în console.anthropic.com → **Limits**.
-- Discuția se păstrează cât ții aplicația deschisă. Butonul ↺ din chat începe una nouă (răspunsurile sunt mai rapide și mai ieftine cu o discuție scurtă).
-- Când `supabase/functions/asistent/index.ts` se schimbă, deschizi funcția `asistent` în Supabase → **Code**, lipești din nou tot fișierul și apeși **Deploy**.

@@ -18,7 +18,7 @@
     "noFallthroughCasesInSwitch": true,
     "types": ["vite/client", "vite-plugin-pwa/client"],
     "baseUrl": ".",
-    "paths": { "@/*": ["src/*"], "npm:@anthropic-ai/sdk@1": ["node_modules/@anthropic-ai/sdk"] }
+    "paths": { "@/*": ["src/*"] }
   },
   "include": ["src"]
 }
