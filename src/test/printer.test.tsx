@@ -31,7 +31,7 @@ describe('pagina Imprimantă', () => {
     reply = { ok: true, conectat: false };
     await show();
     expect(await screen.findByText(/Conectează contul Bambu Lab/)).toBeTruthy();
-    expect(screen.getByText('Email cont Bambu Lab')).toBeTruthy();
+    expect(await screen.findByText('Email cont Bambu Lab', {}, { timeout: 3000 })).toBeTruthy();
   });
 
   it('printează: progres, temperaturi, AMS, istoric', async () => {

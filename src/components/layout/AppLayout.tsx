@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
-  BookOpen, ChartColumn, ChevronsLeft, ChevronsRight, Cylinder, Ellipsis, LayoutGrid, ListOrdered, LogOut, Moon, Package, Plus, Printer, RefreshCw, Settings, Sun, Users,
+  BookOpen, ChartColumn, ChevronsLeft, ChevronsRight, Cylinder, Ellipsis, LayoutGrid, ListOrdered, LogOut, Moon, Package, Plus, Printer, RefreshCw, Settings, Sparkles, Sun, Users,
 } from 'lucide-react';
 import { PULL_TRIGGER, usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useAppBadge } from '@/hooks/useAppBadge';
@@ -13,6 +13,7 @@ import { useOrderPanel } from '@/components/orders/OrderPanelProvider';
 import { useTheme } from '@/hooks/useTheme';
 import { usePrintNotifications } from '@/hooks/usePrintNotifications';
 import { useBambuAuto } from '@/hooks/useBambuAuto';
+import { AssistantPanel } from '@/components/assistant/AssistantPanel';
 
 /** Soare / lună suprapuse: iconița activă intră rotindu-se, cealaltă iese. */
 function ThemeIcon({ dark, className = 'h-[18px] w-[18px]' }: { dark: boolean; className?: string }) {
@@ -60,6 +61,7 @@ export function AppLayout() {
   });
   const location = useLocation();
   const [more, setMore] = useState(false);
+  const [assistant, setAssistant] = useState(false);
   useEffect(() => setMore(false), [location.pathname]);
   const navigate = useNavigate();
   const printing = schedule.items.some((i) => i.isPrinting);
@@ -98,7 +100,7 @@ export function AppLayout() {
     }
   }, [expanded]);
 
-  // Scurtături (desktop): N = comandă nouă, / = caută în comenzi
+  // Scurtături (desktop): N = comandă nouă, / = caută în comenzi, A = asistent
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
@@ -108,6 +110,9 @@ export function AppLayout() {
       if (e.key === 'n' || e.key === 'N') {
         e.preventDefault();
         newOrder();
+      } else if (e.key === 'a' || e.key === 'A') {
+        e.preventDefault();
+        setAssistant(true);
       } else if (e.key === '/') {
         e.preventDefault();
         const box = document.getElementById('cauta-comenzi');
@@ -206,6 +211,10 @@ export function AppLayout() {
           ))}
         </nav>
         <div className="flex flex-col gap-1 border-t border-line px-3 py-3">
+          <button onClick={() => setAssistant(true)} className={`${sideBtn} text-accent`} title="Asistent (A)" aria-label="Asistent">
+            <Sparkles className="h-[18px] w-[18px] shrink-0" strokeWidth={1.6} />
+            {expanded && <span className="truncate text-base">Asistent</span>}
+          </button>
           <button onClick={toggleTheme} className={sideBtn} title={themeLabel} aria-label={themeLabel}>
             <ThemeIcon dark={isDark} />
             {expanded && <span className="truncate text-base">{themeLabel}</span>}
@@ -228,6 +237,9 @@ export function AppLayout() {
             <BrandMark size={34} />
           </div>
           <div className="flex items-center gap-1">
+            <button onClick={() => setAssistant(true)} className="flex h-9 w-9 items-center justify-center rounded text-accent" aria-label="Asistent">
+              <Sparkles className="h-[18px] w-[18px]" strokeWidth={1.6} />
+            </button>
             <button onClick={toggleTheme} className="flex h-9 w-9 items-center justify-center rounded text-muted" aria-label={themeLabel}>
               <ThemeIcon dark={isDark} />
             </button>
@@ -271,6 +283,8 @@ export function AppLayout() {
           </div>
         </main>
       </div>
+
+      <AssistantPanel open={assistant} onClose={() => setAssistant(false)} />
 
       {/* Buton rapid „comandă nouă” pe mobil */}
       <button

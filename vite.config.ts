@@ -11,7 +11,11 @@ const base = process.env.BASE_PATH || '/';
 export default defineConfig({
   base,
   resolve: {
-    alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
+    alias: {
+      '@': fileURLToPath(new URL('./src', import.meta.url)),
+      // funcția „asistent” (Deno) importă SDK-ul cu „npm:”; în teste folosim pachetul din node_modules
+      'npm:@anthropic-ai/sdk@1': '@anthropic-ai/sdk',
+    },
   },
   plugins: [
     react(),
